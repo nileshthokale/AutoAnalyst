@@ -1,0 +1,609 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseCsvText, parseJsonText, parseXmlText, FriendlyFileError } from './parsers';
+import { buildBankingSample, buildEcommerceSample, buildFoodDeliverySample } from './samples';
+import { runAutoAnalysis } from './analyzer';
+import {
+  computeNiceTicks,
+  formatAxisCompact,
+  formatIndianCompact,
+  formatIndianCurrency,
+  formatIndianNumber,
+} from './formatters';
+import { buildCleanedCsv, buildCleanedExcelBuffer, buildPrintableHtmlReport } from './exporter';
+import { detectLocalMode } from './mode';
+
+test('Indian number and currency formatting works accurately', () => {
+  assert.equal(formatIndianNumber(124500), '1,24,500');
+  assert.equal(formatIndianCurrency(124500, false), '₹1,24,500');
+  assert.equal(formatIndianCompact(1450000, true), '₹14.5 L');
+  assert.equal(formatIndianCompact(25000000, true), '₹2.5 Cr');
+});
+
+test('Parsers handle CSV, JSON, XML and throw friendly errors on empty/broken files', () => {
+  const csv = `order_id,city,price\nORD-1,Mumbai,"₹1,200"\nORD-2,Delhi,"₹2,500"`;
+  const parsedCsv = parseCsvText(csv, 'test.csv');
+  assert.equal(parsedCsv.rows.length, 2);
+  assert.equal(parsedCsv.columns.length, 3);
+
+  const json = JSON.stringify({
+    records: [
+      { id: 1, name: 'A', amount: 500 },
+      { id: 2, name: 'B', amount: 800 },
+    ],
+  });
+  const parsedJson = parseJsonText(json, 'test.json');
+  assert.equal(parsedJson.rows.length, 2);
+
+  const xml = `<orders><order><id>1</id><city>Pune</city><val>100</val></order><order><id>2</id><city>Mumbai</city><val>250</val></order></orders>`;
+  const parsedXml = parseXmlText(xml, 'test.xml');
+  assert.equal(parsedXml.rows.length, 2);
+  assert.deepEqual(parsedXml.columns, ['id', 'city', 'val']);
+
+  assert.throws(() => parseCsvText('   ', 'empty.csv'), FriendlyFileError);
+  assert.throws(() => parseJsonText('{broken json', 'bad.json'), FriendlyFileError);
+  assert.throws(() => parseXmlText('<broken', 'bad.xml'), FriendlyFileError);
+});
+
+test('E-Commerce sample auto-detects industry, cleans duplicates/rupees/dates, and protects PIN codes & ratings', () => {
+  const ds = buildEcommerceSample();
+  assert.ok(ds.rows.length >= 250);
+
+  const report = runAutoAnalysis(ds);
+  assert.equal(report.industry, 'E-Commerce');
+  assert.equal(report.health.duplicateRowsRemoved, 4);
+  assert.equal(report.rowCountClean, ds.rows.length - 4);
+  assert.ok(report.health.score >= 50 && report.health.score <= 100);
+
+  const byName = new Map(report.columns.map((c) => [c.name, c]));
+  assert.equal(byName.get('order_id')?.type, 'ID');
+  assert.equal(byName.get('price_inr')?.type, 'Continuous');
+  assert.equal(byName.get('price_inr')?.isCurrency, true);
+  assert.equal(byName.get('rating')?.type, 'Ordinal');
+  assert.equal(byName.get('returned')?.type, 'Boolean');
+  assert.equal(byName.get('order_date')?.type, 'Date/Time');
+  // PIN code must NOT be Continuous
+  assert.notEqual(byName.get('pin_code')?.type, 'Continuous');
+  assert.equal(byName.get('pin_code')?.isYearOrCode, true);
+
+  assert.ok(report.periodComparison !== null);
+  assert.ok(report.managerQuestions.length >= 3);
+  assert.ok(report.insights.length >= 3);
+  assert.ok(report.charts.some((c) => c.kind === 'ordered_bar'));
+  assert.ok(report.charts.some((c) => c.kind === 'line_trend'));
+  assert.ok(report.charts.some((c) => c.kind === 'ranked_bar'));
+  assert.ok(report.charts.some((c) => c.kind === 'histogram'));
+});
+
+test('Food Delivery sample uses dietary_type, balanced May/Jun months, realistic ratings, and negative delivery-time insight', () => {
+  const ds = buildFoodDeliverySample();
+  const report = runAutoAnalysis(ds);
+
+  assert.equal(report.industry, 'Food Delivery');
+  assert.equal(
+    report.columns.some((c) => c.name === 'subscription_tier'),
+    false,
+    'SaaS subscription_tier column must not exist in Food Delivery sample'
+  );
+  const dietaryCol = report.columns.find((c) => c.name === 'dietary_type');
+  assert.ok(dietaryCol, 'Expected dietary_type column');
+  assert.equal(dietaryCol.type, 'Nominal');
+
+  // Verify Ordered Bar for 1-5★ rating preserves natural 1 ★ .. 5 ★ order
+  const ratingChart = report.charts.find((c) => c.id.includes('rating') && c.kind === 'ordered_bar');
+  assert.ok(ratingChart, 'Expected Ordered Scale chart for rating');
+  assert.deepEqual(
+    ratingChart.data.map((d) => d.label),
+    ['1 ★', '2 ★', '3 ★', '4 ★', '5 ★']
+  );
+
+  // Verify realistic right-skewed rating distribution (4★ & 5★ clearly dominate over 1★ & 2★)
+  const countByStar = new Map(ratingChart.data.map((d) => [d.label, d.value]));
+  const highStars = (countByStar.get('4 ★') ?? 0) + (countByStar.get('5 ★') ?? 0);
+  const lowStars = (countByStar.get('1 ★') ?? 0) + (countByStar.get('2 ★') ?? 0);
+  assert.ok(
+    (countByStar.get('5 ★') ?? 0) >= 45,
+    `Expected realistic 5★ count (>= 45), got ${countByStar.get('5 ★')}`
+  );
+  assert.ok(
+    highStars > lowStars * 2,
+    `Expected 4★+5★ (${highStars}) to significantly outweigh 1★+2★ (${lowStars})`
+  );
+
+  // Verify June vs May comparison is balanced (no misleading -63% partial-month cliff)
+  assert.ok(report.periodComparison !== null);
+  assert.ok(
+    Math.abs(report.periodComparison.changePct) < 35,
+    `Expected realistic month-over-month change (<35%), got ${report.periodComparison.changePct.toFixed(1)}%`
+  );
+
+  // Verify relationship insight exists and never uses forbidden jargon
+  const relInsight = report.insights.find((i) => i.kind === 'relationship');
+  assert.ok(relInsight, 'Expected strong relationship insight between delivery_minutes and rating');
+  const allReportText = JSON.stringify({
+    q: report.managerQuestions,
+    ins: report.insights,
+  }).toLowerCase();
+  assert.ok(!allReportText.includes('correlation coefficient'));
+  assert.ok(!allReportText.includes('p-value'));
+});
+
+test('Banking sample detects Banking industry, ordered Credit Tier, and Indian lakh/crore balances', () => {
+  const ds = buildBankingSample();
+  const report = runAutoAnalysis(ds);
+
+  assert.equal(report.industry, 'Banking');
+  const creditCol = report.columns.find((c) => c.name === 'credit_tier');
+  assert.equal(creditCol?.type, 'Ordinal');
+  assert.deepEqual(creditCol?.ordinalOrder, ['Low', 'Medium', 'High']);
+  assert.ok(report.managerQuestions.some((q) => q.question.toLowerCase().includes('balance')));
+
+  const html = buildPrintableHtmlReport(report);
+  assert.ok(html.includes('AutoAnalyst Executive Report'));
+  const csv = buildCleanedCsv(report);
+  assert.ok(csv.split('\n').length === report.rowCountClean + 1);
+});
+
+test('Low-confidence mystery column is skipped by default and can be restored via type override', () => {
+  const csv = [
+    'id,city,amount,col_7,phone_no,year',
+    '1,Mumbai,₹1200,abc,9876543210,2024',
+    '2,Delhi,₹2400,452,9876543211,2024',
+    '3,Mumbai,₹1800,??!,9876543212,2025',
+    '4,Pune,₹3100,998,9876543213,2025',
+    '5,Mumbai,₹1950,xyz,9876543214,2026',
+    '6,Delhi,₹2100,120,9876543215,2026',
+  ].join('\n');
+
+  const ds = parseCsvText(csv, 'custom.csv');
+  const report = runAutoAnalysis(ds);
+
+  const mystery = report.columns.find((c) => c.name === 'col_7');
+  assert.equal(mystery?.skipped, true);
+  assert.ok(report.skippedColumns.some((s) => s.reason.includes('Skipped col_7')));
+
+  const phone = report.columns.find((c) => c.name === 'phone_no');
+  const yr = report.columns.find((c) => c.name === 'year');
+  assert.notEqual(phone?.type, 'Continuous');
+  assert.notEqual(yr?.type, 'Continuous');
+
+  // Override col_7 to Nominal -> should no longer be skipped and confidence = 100
+  const regenerated = runAutoAnalysis(ds, { col_7: 'Nominal' });
+  const updatedCol = regenerated.columns.find((c) => c.name === 'col_7');
+  assert.equal(updatedCol?.skipped, false);
+  assert.equal(updatedCol?.type, 'Nominal');
+  assert.equal(updatedCol?.confidence, 100);
+});
+
+test('Nice round ticks and compact non-overlapping histogram bins work across all 3 sample datasets', () => {
+  const nice = computeNiceTicks(301_000, 1_140_000, 3, true);
+  assert.equal(nice.min, 0);
+  assert.ok(nice.step % 100_000 === 0, `Expected round Lakh step, got ${nice.step}`);
+  assert.equal(formatAxisCompact(nice.ticks[1], true), '₹5L');
+
+  for (const builder of [buildEcommerceSample, buildFoodDeliverySample, buildBankingSample]) {
+    const report = runAutoAnalysis(builder());
+    const hist = report.charts.find((c) => c.kind === 'histogram');
+    assert.ok(hist, `Expected histogram in ${report.fileName}`);
+    assert.ok(hist.data.length >= 4 && hist.data.length <= 6, `Expected 4-6 bins, got ${hist.data.length}`);
+    for (const bin of hist.data) {
+      assert.ok(bin.shortLabel, `Expected shortLabel on bin ${bin.label}`);
+      assert.ok(!bin.shortLabel.includes('…'), `shortLabel should not truncate: ${bin.shortLabel}`);
+      assert.ok(bin.shortLabel.length <= 12, `shortLabel too wide (${bin.shortLabel})`);
+    }
+  }
+});
+
+test('Partial latest month is flagged and compared using daily averages instead of raw monthly totals', () => {
+  const rows = ['order_id,order_date,amount_inr'];
+  // Full May 2026: 30 days, ₹1,000/day -> total ₹30,000
+  for (let d = 1; d <= 30; d++) {
+    rows.push(`M-${d},2026-05-${String(d).padStart(2, '0')},₹1000`);
+  }
+  // Partial June 2026: only first 10 days, ₹1,200/day -> raw total ₹12,000 (-60% raw, but +20% daily avg!)
+  for (let d = 1; d <= 10; d++) {
+    rows.push(`J-${d},2026-06-${String(d).padStart(2, '0')},₹1200`);
+  }
+
+  const ds = parseCsvText(rows.join('\n'), 'partial_june.csv');
+  const report = runAutoAnalysis(ds);
+
+  assert.ok(report.periodComparison !== null);
+  assert.equal(report.periodComparison.isPartialPeriod, true);
+  assert.equal(report.periodComparison.unitSuffix, '/day');
+  assert.equal(report.periodComparison.direction, 'up');
+  assert.ok(
+    report.periodComparison.changePct > 15,
+    `Expected daily average to be up ~24%, got ${report.periodComparison.changePct.toFixed(1)}%`
+  );
+  assert.ok(report.periodComparison.summarySentence.toLowerCase().includes('partial month'));
+  assert.ok(report.periodComparison.summarySentence.includes('/day'));
+});
+
+test('Fix 1, 5, 6: Messy Indian text money parses as Continuous, totals row is dropped, and UPI/Card is Nominal', () => {
+  const csv = [
+    'order_id,order_date,city,payment_mode,quantity,Amount',
+    'ORD-01,2026-05-02,Mumbai,UPI,2,"₹1,165/-"',
+    'ORD-02,2026-05-05,Delhi,Card,1,"Rs. 2053"',
+    'ORD-03,2026-05-08,Mumbai,UPI,3,"293"',
+    'ORD-04,2026-05-12,Pune,Card,2,"INR 1,500"',
+    'ORD-05,2026-05-15,Mumbai,UPI,1,"₹3,420/-"',
+    'ORD-06,2026-05-18,Delhi,Card,4,"Rs 890/-"',
+    'ORD-07,2026-05-21,Pune,UPI,2,"₹2,100"',
+    'ORD-08,2026-05-24,Mumbai,Card,1,"Rs. 1,750/-"',
+    'ORD-09,2026-05-26,Delhi,UPI,3,"640"',
+    'ORD-10,2026-05-28,Mumbai,Card,2,"₹4,250/-"',
+    'Grand Total,,,,21,"₹18,061/-"',
+  ].join('\n');
+
+  const ds = parseCsvText(csv, 'messy_sales.csv');
+  const report = runAutoAnalysis(ds);
+
+  // Fix 5: Grand Total summary row removed and logged
+  assert.equal(report.rowCountRaw, 11);
+  assert.equal(report.rowCountClean, 10);
+  assert.ok(
+    report.cleaningLog.some((a) => a.category === 'summary_rows' && a.count === 1),
+    'Expected summary_rows cleaning log entry for Grand Total row'
+  );
+
+  // Fix 1: Amount parsed cleanly as Continuous currency with real numbers everywhere
+  const amountCol = report.columns.find((c) => c.name === 'Amount');
+  assert.ok(amountCol, 'Expected Amount column');
+  assert.equal(amountCol.skipped, false, 'Amount must NOT be skipped');
+  assert.equal(amountCol.type, 'Continuous');
+  assert.equal(amountCol.isCurrency, true);
+  assert.ok(amountCol.confidence >= 90, `Expected high confidence, got ${amountCol.confidence}`);
+
+  const parsedAmounts = report.cleanedRows.map((r) => r['Amount']);
+  assert.equal(parsedAmounts[0], 1165);
+  assert.equal(parsedAmounts[1], 2053);
+  assert.equal(parsedAmounts[2], 293);
+  assert.equal(parsedAmounts[3], 1500);
+  assert.ok(parsedAmounts.every((v) => typeof v === 'number'));
+
+  // Cleaning log accurately reflects real standardisations
+  const moneyAction = report.cleaningLog.find(
+    (a) => a.category === 'numbers' && a.detail.includes('Amount')
+  );
+  assert.ok(moneyAction, 'Expected number standardisation entry for Amount');
+  assert.ok(moneyAction.detail.includes('/-'));
+
+  // Fix 6: Payment_Mode with UPI/Card must classify as Nominal, NOT Boolean
+  const payCol = report.columns.find((c) => c.name === 'payment_mode');
+  assert.equal(payCol?.type, 'Nominal');
+});
+
+test('Fix 2: Never answer a revenue question or money period comparison with a non-money column like quantity', () => {
+  const rows = ['order_id,order_date,product,category,city,quantity'];
+  for (let i = 1; i <= 15; i++) {
+    rows.push(`M-${i},2026-05-${String(i).padStart(2, '0')},Shoes,Footwear,Mumbai,${(i % 4) + 1}`);
+  }
+  for (let i = 1; i <= 15; i++) {
+    rows.push(`J-${i},2026-06-${String(i).padStart(2, '0')},Jacket,Apparel,Delhi,${(i % 3) + 2}`);
+  }
+
+  const ds = parseCsvText(rows.join('\n'), 'orders_no_money.csv');
+  const report = runAutoAnalysis(ds);
+
+  assert.equal(report.industry, 'E-Commerce');
+  // Must NOT compare quantity as sales/revenue
+  assert.equal(report.periodComparison, null);
+  assert.ok(
+    report.periodComparisonNote && report.periodComparisonNote.toLowerCase().includes('revenue'),
+    'Expected plain note stating revenue is not available'
+  );
+
+  // City revenue question must explicitly state revenue is not available instead of substituting quantity
+  const cityQ = report.managerQuestions.find((q) => q.question.toLowerCase().includes('revenue'));
+  assert.ok(cityQ, 'Expected revenue manager question explaining unavailability');
+  assert.ok(cityQ.answer.toLowerCase().includes('revenue is not available'));
+  assert.ok(!cityQ.answer.includes('₹'));
+});
+
+test('Fix 3: Known ranked scales (school grades, performance bands, quality, tiers) classify as Ordinal in exact order', () => {
+  const csv = [
+    'student_id,grade,performance,quality,tier,score',
+    'S1,A+,Excellent,Excellent,Gold,98',
+    'S2,A,High,Very Good,Gold,90',
+    'S3,B,Medium,Good,Silver,78',
+    'S4,C,Medium,Fair,Silver,65',
+    'S5,D,Low,Poor,Bronze,52',
+    'S6,F,Low,Poor,Bronze,35',
+    'S7,A,High,Very Good,Gold,88',
+    'S8,B,High,Good,Silver,81',
+    'S9,C,Medium,Fair,Bronze,68',
+    'S10,A+,Excellent,Excellent,Gold,96',
+  ].join('\n');
+
+  const ds = parseCsvText(csv, 'school_grades.csv');
+  const report = runAutoAnalysis(ds);
+  const byName = new Map(report.columns.map((c) => [c.name, c]));
+
+  assert.equal(byName.get('grade')?.type, 'Ordinal');
+  assert.deepEqual(byName.get('grade')?.ordinalOrder, ['F', 'D', 'C', 'B', 'A', 'A+']);
+
+  assert.equal(byName.get('performance')?.type, 'Ordinal');
+  assert.deepEqual(byName.get('performance')?.ordinalOrder, ['Low', 'Medium', 'High', 'Excellent']);
+
+  assert.equal(byName.get('quality')?.type, 'Ordinal');
+  assert.deepEqual(byName.get('quality')?.ordinalOrder, ['Poor', 'Fair', 'Good', 'Very Good', 'Excellent']);
+
+  assert.equal(byName.get('tier')?.type, 'Ordinal');
+  assert.deepEqual(byName.get('tier')?.ordinalOrder, ['Bronze', 'Silver', 'Gold']);
+});
+
+test('Fix 4: Sparse HR dataset omits meaningless 1-vs-1 period comparison and shows a plain note', () => {
+  const csv = [
+    'employee_id,department,joining_date,salary_inr,performance_band',
+    'EMP-01,Engineering,2024-02-10,₹120000,High',
+    'EMP-02,Sales,2024-06-14,₹85000,Medium',
+    'EMP-03,Product,2024-11-03,₹115000,Excellent',
+    'EMP-04,Engineering,2025-03-19,₹130000,High',
+    'EMP-05,Operations,2025-07-22,₹72000,Medium',
+    'EMP-06,Engineering,2025-11-12,₹140000,Excellent',
+    'EMP-07,Sales,2025-12-08,₹100660,Low',
+  ].join('\n');
+
+  const ds = parseCsvText(csv, 'hr_employees.csv');
+  const report = runAutoAnalysis(ds);
+
+  assert.equal(report.industry, 'HR & People');
+  assert.equal(report.periodComparison, null);
+  assert.ok(
+    report.periodComparisonNote && report.periodComparisonNote.toLowerCase().includes('not enough'),
+    `Expected sparse-period note, got: ${report.periodComparisonNote}`
+  );
+  assert.equal(
+    report.managerQuestions.some((q) => q.id === 'mq-period'),
+    false,
+    'Should not include misleading period comparison question'
+  );
+});
+
+test('Fix 7: Weather time-series uses non-sales wording and averages temperatures instead of summing', () => {
+  const rows = ['reading_date,city,temperature_c,humidity_pct,rainfall_mm'];
+  // 15 days in May (~28°C avg)
+  for (let d = 1; d <= 15; d++) {
+    const city = d % 2 === 0 ? 'Mumbai' : 'Pune';
+    const temp = 27 + (d % 3); // 27, 28, 29 -> avg 28
+    rows.push(`2026-05-${String(d).padStart(2, '0')},${city},${temp},${60 + (d % 5)},${d % 4}`);
+  }
+  // 15 days in June (~32°C avg)
+  for (let d = 1; d <= 15; d++) {
+    const city = d % 2 === 0 ? 'Mumbai' : 'Pune';
+    const temp = 31 + (d % 3); // 31, 32, 33 -> avg 32
+    rows.push(`2026-06-${String(d).padStart(2, '0')},${city},${temp},${72 + (d % 5)},${4 + (d % 5)}`);
+  }
+
+  const ds = parseCsvText(rows.join('\n'), 'weather_daily.csv');
+  const report = runAutoAnalysis(ds);
+
+  assert.equal(report.industry, 'Weather');
+
+  // Must NOT use sales/revenue phrasing in Manager Questions
+  for (const mq of report.managerQuestions) {
+    const text = `${mq.question} ${mq.answer}`.toLowerCase();
+    assert.ok(!text.includes('sales'), `Weather report must not mention sales: ${mq.question}`);
+    assert.ok(!text.includes('revenue'), `Weather report must not mention revenue: ${mq.question}`);
+  }
+
+  // Period comparison must average temperature (~28 vs ~32, NOT summed ~420 vs ~480)
+  assert.ok(report.periodComparison !== null);
+  assert.equal(report.periodComparison.aggregation, 'avg');
+  assert.ok(
+    report.periodComparison.previousValue >= 27 && report.periodComparison.previousValue <= 29,
+    `Expected May avg ~28, got ${report.periodComparison.previousValue}`
+  );
+  assert.ok(
+    report.periodComparison.latestValue >= 31 && report.periodComparison.latestValue <= 33,
+    `Expected June avg ~32, got ${report.periodComparison.latestValue}`
+  );
+
+  // Trend chart must also plot monthly averages, not sums
+  const trendChart = report.charts.find((c) => c.kind === 'line_trend');
+  assert.ok(trendChart, 'Expected line_trend chart for weather');
+  for (const pt of trendChart.data) {
+    assert.ok(pt.value < 50, `Expected average temperature (<50), got summed value ${pt.value}`);
+  }
+});
+
+test('Auto mode detection routes localhost to Local mode, public hosts to Live mode, and honours ?mode overrides', () => {
+  assert.equal(detectLocalMode('localhost', ''), true);
+  assert.equal(detectLocalMode('127.0.0.1', ''), true);
+  assert.equal(detectLocalMode('::1', ''), true);
+  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', ''), false);
+  assert.equal(detectLocalMode('autoanalyst.example.com', ''), false);
+
+  // URL overrides
+  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', '?mode=local'), true);
+  assert.equal(detectLocalMode('localhost', '?mode=live'), false);
+  assert.equal(detectLocalMode('127.0.0.1', '?mode=live'), false);
+});
+
+test('Dashboard exposes primaryMetric, anomalyAlerts, topCorrelations, and Power BI .xlsx export', () => {
+  const report = runAutoAnalysis(buildBankingSample());
+  assert.ok(report.primaryMetric !== null);
+  assert.ok(report.primaryMetric.formattedValue.includes('₹'));
+  assert.ok(report.anomalyAlerts.length >= 1, 'Expected at least 1 anomaly alert in Banking sample');
+  assert.ok(report.topCorrelations.length >= 1, 'Expected at least 1 strong correlation in Banking sample');
+
+  const xlsxBuf = buildCleanedExcelBuffer(report);
+  const bytes = new Uint8Array(xlsxBuf);
+  assert.ok(bytes.length > 1000, 'Expected non-empty .xlsx buffer');
+  // XLSX is a ZIP archive starting with "PK" (0x50, 0x4B)
+  assert.equal(bytes[0], 0x50);
+  assert.equal(bytes[1], 0x4b);
+});
+
+test('Pharmacy Fix 1: Prefers NET money column over paid_amount/total_amount and exposes totals for every money column', () => {
+  const rows = ['bill_no,bill_date,supplier_city,paid_amount,total_amount,net_amount'];
+  for (let i = 1; i <= 20; i++) {
+    const day = String((i % 20) + 1).padStart(2, '0');
+    rows.push(`PB-${i},2026-05-${day},Pune,9000,10000,11500`);
+  }
+  for (let i = 21; i <= 40; i++) {
+    const day = String((i % 20) + 1).padStart(2, '0');
+    rows.push(`PB-${i},2026-06-${day},Mumbai,9500,10500,12000`);
+  }
+
+  const ds = parseCsvText(rows.join('\n'), 'pharmacy_purchases.csv');
+  const report = runAutoAnalysis(ds);
+
+  // NET column MUST be chosen as primaryMetric & periodComparison measure
+  assert.ok(report.primaryMetric !== null);
+  assert.equal(report.primaryMetric.label, 'Total Net Amount');
+  assert.equal(report.primaryMetric.formattedValue, '₹4.7 L'); // 20*11500 + 20*12000 = 470,000
+  assert.ok(report.periodComparison !== null);
+  assert.equal(report.periodComparison.metricLabel, 'Net Amount');
+
+  // Money Summary MUST list ALL 3 currency columns with Net Amount marked primary
+  assert.equal(report.moneySummary.length, 3);
+  assert.equal(report.moneySummary[0].columnName, 'net_amount');
+  assert.equal(report.moneySummary[0].isPrimary, true);
+  assert.equal(report.moneySummary[0].total, 470_000);
+  const byCol = new Map(report.moneySummary.map((m) => [m.columnName, m]));
+  assert.equal(byCol.get('paid_amount')?.total, 370_000);
+  assert.equal(byCol.get('total_amount')?.total, 410_000);
+});
+
+test('Pharmacy Fix 2: Partial-month daily average divides by active days and suppresses zero/unreliable comparisons', () => {
+  // Case A: Partial June with 103 orders spread across 5 active days (Jun 1–5), ₹2,000 each -> ₹2,06,000 / 5 = ₹41,200/day
+  const rowsA = ['bill_id,bill_date,net_amount'];
+  for (let d = 1; d <= 25; d++) {
+    for (let k = 0; k < 10; k++) {
+      rowsA.push(`M-${d}-${k},2026-05-${String(d).padStart(2, '0')},1500`);
+    }
+  }
+  for (let i = 0; i < 103; i++) {
+    const day = (i % 5) + 1;
+    rowsA.push(`J-${i},2026-06-${String(day).padStart(2, '0')},2000`);
+  }
+  const repA = runAutoAnalysis(parseCsvText(rowsA.join('\n'), 'partial_103.csv'));
+  assert.ok(repA.periodComparison !== null);
+  assert.equal(repA.periodComparison.isPartialPeriod, true);
+  assert.equal(repA.periodComparison.latestDaysCovered, 5);
+  assert.ok(repA.periodComparison.latestValue > 40_000);
+  assert.ok(!repA.periodComparison.summarySentence.includes('₹0/day'));
+
+  // Case B: Partial latest month has 103 records, all with ₹0 net_amount (e.g. unbilled/zero entries) -> MUST suppress instead of printing ₹0/day, down 100%
+  const rowsB = ['bill_id,bill_date,net_amount'];
+  for (let d = 1; d <= 25; d++) {
+    rowsB.push(`M-${d},2026-05-${String(d).padStart(2, '0')},10000`);
+  }
+  for (let i = 0; i < 103; i++) {
+    const day = (i % 5) + 1;
+    rowsB.push(`J-${i},2026-06-${String(day).padStart(2, '0')},0`);
+  }
+  const repB = runAutoAnalysis(parseCsvText(rowsB.join('\n'), 'partial_zero_guard.csv'));
+  assert.equal(repB.periodComparison, null, 'Must suppress comparison instead of printing ₹0/day');
+  assert.ok(repB.periodComparisonNote && repB.periodComparisonNote.toLowerCase().includes('omitted'));
+});
+
+test('Pharmacy Fix 3: Category share percentages always divide by FULL total (never excluding blank category rows)', () => {
+  const rows = ['bill_id,supplier_city,net_amount'];
+  // 30 rows Pune = ₹3,00,000 (30% of ₹10,00,000)
+  for (let i = 1; i <= 30; i++) rows.push(`P-${i},Pune,10000`);
+  // 20 rows Mumbai = ₹2,00,000 (20% of ₹10,00,000)
+  for (let i = 1; i <= 20; i++) rows.push(`M-${i},Mumbai,10000`);
+  // 50 rows blank supplier_city = ₹5,00,000 (50% of ₹10,00,000)
+  for (let i = 1; i <= 50; i++) rows.push(`B-${i},,10000`);
+
+  const ds = parseCsvText(rows.join('\n'), 'purchases_blanks.csv');
+  const report = runAutoAnalysis(ds);
+
+  // Manager Question must report Pune as 30% of total (NOT inflated 60% of non-blank!)
+  const cityQ = report.managerQuestions.find(
+    (q) => q.question.toLowerCase().includes('supplier city') || q.question.toLowerCase().includes('city')
+  );
+  assert.ok(cityQ, 'Expected supplier city manager question');
+  assert.ok(cityQ.answer.includes('30%'), `Expected 30% of full total, got: ${cityQ.answer}`);
+  assert.ok(!cityQ.answer.includes('60%'), `Must NOT inflate share to 60% by dropping blanks: ${cityQ.answer}`);
+
+  // Dominance insight must NOT falsely claim Pune is >40% (60%) when Pune is only 30% of all 100 records
+  const falseDom = report.insights.find(
+    (i) => i.kind === 'dominance' && i.headline.includes('Pune')
+  );
+  assert.equal(falseDom, undefined, 'Pune (30% of all rows) must not trigger >40% dominance insight');
+
+  // Ranked bar chart must include Not specified slice and Pune at 30% share
+  const rankedChart = report.charts.find((c) => c.kind === 'ranked_bar');
+  assert.ok(rankedChart, 'Expected ranked bar chart');
+  const puneBar = rankedChart.data.find((d) => d.label === 'Pune');
+  const blankBar = rankedChart.data.find((d) => d.label === 'Not specified');
+  assert.ok(puneBar && puneBar.meta?.includes('30%'), `Expected Pune bar meta 30%, got ${puneBar?.meta}`);
+  assert.ok(blankBar && blankBar.meta?.includes('50%'), `Expected Not specified bar at 50%, got ${blankBar?.meta}`);
+});
+
+test('Pharmacy Fix 4: Purchase Rate uses ₹ (never %) in alerts, and expiry_date never triggers spike days or time trends', () => {
+  const rows = ['batch_id,item_name,expiry_date,purchase_rate,mrp,stock_qty'];
+  for (let i = 1; i <= 30; i++) {
+    const month = String(((i - 1) % 6) + 1).padStart(2, '0');
+    const day = String(((i - 1) % 20) + 1).padStart(2, '0');
+    // Normal purchase_rate 50–120, plus 2 extreme high values (4500, 8375)
+    const rate = i === 29 ? 4500 : i === 30 ? 8375 : 50 + (i % 7) * 10;
+    const mrp = rate * 1.25;
+    rows.push(`B-${i},Med-${i % 4},2028-${month}-${day},${rate},${mrp},${10 + i}`);
+  }
+
+  const ds = parseCsvText(rows.join('\n'), 'stock_batches.csv');
+  const report = runAutoAnalysis(ds);
+
+  const rateCol = report.columns.find((c) => c.name === 'purchase_rate');
+  assert.ok(rateCol);
+  assert.equal(rateCol.isCurrency, true, 'purchase_rate must be currency (₹)');
+  assert.equal(rateCol.isPercentage, false, 'purchase_rate must NOT be percentage (%)');
+
+  const rateAlert = report.anomalyAlerts.find((a) => a.columnName === 'purchase_rate');
+  assert.ok(rateAlert, 'Expected anomaly alert for purchase_rate');
+  assert.ok(rateAlert.highestValue.includes('₹'), `Expected ₹ in highestValue, got ${rateAlert.highestValue}`);
+  assert.ok(!rateAlert.highestValue.includes('%'), `Must NOT show % on Purchase Rate: ${rateAlert.highestValue}`);
+  assert.ok(!rateAlert.summary.includes('%'), `Alert summary must not show %: ${rateAlert.summary}`);
+
+  // expiry_date must still be classified Date/Time in Column Explorer,
+  // but must NOT produce a spike-day insight, period comparison, or line_trend chart
+  const expCol = report.columns.find((c) => c.name === 'expiry_date');
+  assert.equal(expCol?.type, 'Date/Time');
+  assert.equal(report.periodComparison, null, 'expiry_date must not produce period comparison');
+  assert.equal(
+    report.insights.some((i) => i.kind === 'anomaly_day'),
+    false,
+    'expiry_date must not trigger spike-day insight'
+  );
+  assert.equal(
+    report.charts.some((c) => c.kind === 'line_trend'),
+    false,
+    'expiry_date must not produce a line_trend activity chart'
+  );
+});
+
+test('Pharmacy Fix 5: Large CSV over 15,000 rows is deterministically sampled without crashing and logs sampling notice', () => {
+  const totalDataRows = 22_000;
+  const lines: string[] = ['sku_id,category,mrp,net_amount'];
+  for (let i = 1; i <= totalDataRows; i++) {
+    const cat = i % 3 === 0 ? 'Tablets' : i % 3 === 1 ? 'Syrups' : 'Injections';
+    lines.push(`SKU-${i},${cat},${100 + (i % 50)},${80 + (i % 40)}`);
+  }
+
+  const ds = parseCsvText(lines.join('\n'), 'products_22k.csv');
+  assert.ok(ds.samplingInfo !== undefined, 'Expected samplingInfo on >15,000 row CSV');
+  assert.equal(ds.samplingInfo.totalRows, totalDataRows);
+  assert.equal(ds.samplingInfo.sampledRows, 15_000);
+  assert.equal(ds.rows.length, 15_000);
+  // First and last rows preserved deterministically
+  assert.equal(ds.rows[0].sku_id, 'SKU-1');
+  assert.equal(ds.rows[ds.rows.length - 1].sku_id, `SKU-${totalDataRows}`);
+
+  const report = runAutoAnalysis(ds);
+  assert.equal(report.samplingInfo?.totalRows, totalDataRows);
+  assert.equal(report.samplingInfo?.sampledRows, 15_000);
+  assert.ok(
+    report.cleaningLog.some(
+      (a) => a.category === 'sampling' && a.summary.includes('15,000') && a.summary.includes('22,000')
+    ),
+    'Expected visible sampling notice in cleaningLog'
+  );
+});
+
+
+

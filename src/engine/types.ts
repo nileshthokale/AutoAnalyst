@@ -1,0 +1,272 @@
+export type ColumnType =
+  | 'Discrete'
+  | 'Continuous'
+  | 'Nominal'
+  | 'Ordinal'
+  | 'Date/Time'
+  | 'ID'
+  | 'Boolean'
+  | 'Free Text';
+
+export const ALL_COLUMN_TYPES: ColumnType[] = [
+  'Continuous',
+  'Discrete',
+  'Nominal',
+  'Ordinal',
+  'Date/Time',
+  'ID',
+  'Boolean',
+  'Free Text',
+];
+
+export type IndustryType =
+  | 'E-Commerce'
+  | 'Food Delivery'
+  | 'Banking'
+  | 'Weather'
+  | 'Education'
+  | 'HR & People'
+  | 'Healthcare'
+  | 'Marketing'
+  | 'General Business';
+
+export type RawRow = Record<string, unknown>;
+export type CleanedCell = string | number | boolean | null;
+export type CleanedRow = Record<string, CleanedCell>;
+
+export interface SamplingInfo {
+  totalRows: number;
+  sampledRows: number;
+}
+
+export interface ParsedDataset {
+  fileName: string;
+  fileFormat: 'CSV' | 'Excel' | 'JSON' | 'XML' | 'Sample';
+  columns: string[];
+  rows: RawRow[];
+  samplingInfo?: SamplingInfo;
+}
+
+export interface ColumnProfile {
+  name: string;
+  label: string;
+  type: ColumnType;
+  confidence: number; // 0 to 100
+  skipped: boolean;
+  skipReason?: string;
+  overridden?: boolean;
+  isCurrency: boolean;
+  isPercentage: boolean;
+  isYearOrCode: boolean;
+  ordinalOrder?: string[];
+  missingCount: number;
+  missingPct: number;
+  uniqueCount: number;
+  validCount: number;
+  outlierCount: number;
+  outlierIndices: number[];
+  // Numeric stats (for Continuous, Discrete, or numeric Ordinal)
+  min?: number;
+  max?: number;
+  mean?: number;
+  median?: number;
+  sum?: number;
+  stdDev?: number;
+  q1?: number;
+  q3?: number;
+  // Categorical stats
+  topValues?: { value: string; count: number; pct: number }[];
+  // Date stats
+  minDate?: string; // YYYY-MM-DD
+  maxDate?: string; // YYYY-MM-DD
+  dateRangeLabel?: string;
+}
+
+export interface CleaningAction {
+  id: string;
+  category:
+    | 'sampling'
+    | 'duplicates'
+    | 'summary_rows'
+    | 'numbers'
+    | 'dates'
+    | 'missing'
+    | 'outliers'
+    | 'columns';
+  summary: string;
+  detail: string;
+  count: number;
+}
+
+export interface HealthIssue {
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  detail: string;
+}
+
+export interface HealthScore {
+  score: number; // 0-100
+  label: 'Excellent' | 'Good' | 'Fair' | 'Needs Attention';
+  completenessPct: number;
+  duplicateRowsRemoved: number;
+  brokenValuesFixed: number;
+  outlierValuesFlagged: number;
+  issues: HealthIssue[];
+}
+
+export interface PeriodComparison {
+  metricLabel: string;
+  dateColumnLabel: string;
+  latestPeriodLabel: string;
+  previousPeriodLabel: string;
+  latestValue: number;
+  previousValue: number;
+  changePct: number;
+  direction: 'up' | 'down' | 'flat';
+  isCurrency: boolean;
+  aggregation?: 'sum' | 'avg';
+  isPartialPeriod?: boolean;
+  latestDaysCovered?: number;
+  previousDaysCovered?: number;
+  unitSuffix?: string;
+  summarySentence: string;
+  basis: string;
+}
+
+export interface ManagerQuestion {
+  id: string;
+  question: string;
+  answer: string;
+  highlightValue: string;
+  trendDirection?: 'up' | 'down' | 'neutral';
+  basis: string;
+}
+
+export type InsightKind =
+  | 'dominance'
+  | 'trend'
+  | 'group_gap'
+  | 'relationship'
+  | 'anomaly_day'
+  | 'outlier';
+
+export interface KeyInsight {
+  id: string;
+  kind: InsightKind;
+  categoryLabel: string;
+  headline: string;
+  explanation: string;
+  impactTone: 'positive' | 'warning' | 'neutral';
+  basis: string;
+  calculation: string;
+}
+
+export type ChartKind =
+  | 'histogram'
+  | 'bar'
+  | 'ordered_bar'
+  | 'line_trend'
+  | 'ranked_bar'
+  | 'scatter';
+
+export interface ChartDataPoint {
+  label: string;
+  shortLabel?: string;
+  value: number;
+  secondaryValue?: number;
+  count?: number;
+  x?: number;
+  y?: number;
+  meta?: string;
+}
+
+export interface ChartSpec {
+  id: string;
+  kind: ChartKind;
+  title: string;
+  subtitle: string;
+  xLabel: string;
+  yLabel: string;
+  isCurrencyY?: boolean;
+  isCurrencyX?: boolean;
+  isPercentageY?: boolean;
+  data: ChartDataPoint[];
+  basis: string;
+  highlightIndex?: number;
+  trendSlope?: number;
+}
+
+export interface PrimaryMetricSummary {
+  label: string;
+  formattedValue: string;
+  sublabel: string;
+}
+
+export interface MoneyColumnTotal {
+  columnName: string;
+  label: string;
+  total: number;
+  formattedTotal: string;
+  formattedExactTotal: string;
+  mean: number;
+  formattedMean: string;
+  validCount: number;
+  isPrimary: boolean;
+}
+
+export interface AnomalyAlert {
+  id: string;
+  columnName: string;
+  columnLabel: string;
+  count: number;
+  highestValue: string;
+  typicalRange: string;
+  summary: string;
+}
+
+export interface CorrelationPair {
+  id: string;
+  colALabel: string;
+  colBLabel: string;
+  direction: 'same' | 'opposite';
+  strengthLabel: 'Very strong' | 'Strong' | 'Moderate';
+  strengthPct: number;
+  summary: string;
+  basis: string;
+}
+
+export interface AnalysisReport {
+  id: string;
+  generatedAt: string;
+  fileName: string;
+  fileFormat: ParsedDataset['fileFormat'];
+  industry: IndustryType;
+  industryConfidence: number;
+  rowCountRaw: number;
+  rowCountClean: number;
+  samplingInfo?: SamplingInfo;
+  columnCount: number;
+  dateRangeLabel: string | null;
+  entityNoun: string; // e.g., "orders", "transactions", "records"
+  primaryMetric: PrimaryMetricSummary | null;
+  moneySummary: MoneyColumnTotal[];
+  health: HealthScore;
+  cleaningLog: CleaningAction[];
+  skippedColumns: { name: string; reason: string; confidence: number }[];
+  columns: ColumnProfile[];
+  cleanedRows: CleanedRow[];
+  periodComparison: PeriodComparison | null;
+  periodComparisonNote?: string | null;
+  managerQuestions: ManagerQuestion[];
+  insights: KeyInsight[];
+  anomalyAlerts: AnomalyAlert[];
+  topCorrelations: CorrelationPair[];
+  charts: ChartSpec[];
+}
+
+export interface UserProfile {
+  mode: 'live' | 'local';
+  name: string;
+  email: string;
+  role: 'Student' | 'Data Analyst' | 'Business';
+}

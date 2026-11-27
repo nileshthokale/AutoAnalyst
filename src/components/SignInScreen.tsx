@@ -1,0 +1,294 @@
+import { useState } from 'react';
+import type { UserProfile } from '../engine/types';
+import { AuroraHero } from './AuroraHero';
+import { MarqueeStrip } from './MarqueeStrip';
+import { ScrollReveal } from './MotionPrimitives';
+
+interface SignInScreenProps {
+  onComplete: (profile: UserProfile) => void;
+  notice?: string | null;
+  heroAnimateDelay?: number;
+}
+
+const ROLES: UserProfile['role'][] = ['Student', 'Data Analyst', 'Business'];
+
+const HOW_IT_WORKS_STEPS = [
+  {
+    num: '01',
+    title: 'Drop any data file',
+    detail:
+      'Upload a CSV, Excel (.xlsx), JSON, or XML file — or open one of three built-in sample datasets in a single click.',
+  },
+  {
+    num: '02',
+    title: 'Automatic cleaning and checks',
+    detail:
+      'Every column type is detected automatically. Mixed dates, ₹ currency text, duplicates, and summary rows are cleaned in your browser.',
+  },
+  {
+    num: '03',
+    title: 'One-view dashboard and exports',
+    detail:
+      'Review plain-language Manager Questions, Key Insights, charts, alerts, and open your cleaned file directly in Power BI or download as CSV, HTML, PDF, or ZIP.',
+  },
+];
+
+export function SignInScreen({
+  onComplete,
+  notice,
+  heroAnimateDelay = 0.08,
+}: SignInScreenProps) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<UserProfile['role']>('Data Analyst');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleGoogleSignIn = () => {
+    onComplete({
+      mode: 'live',
+      name: name.trim() || 'Alex Sharma',
+      email: email.trim() || 'alex.sharma@workspace.in',
+      role,
+    });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim() || 'Demo User';
+    const trimmedEmail = email.trim() || 'demo@autoanalyst.local';
+    setError(null);
+    onComplete({
+      mode: 'live',
+      name: trimmedName,
+      email: trimmedEmail,
+      role,
+    });
+  };
+
+  const scrollToSignIn = () => {
+    const el = document.getElementById('section-signin');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  return (
+    <main>
+      {/* 1. Full-Viewport 100vh Iridescent Aurora Hero */}
+      <AuroraHero
+        scrollLabel="Sign in to start"
+        onScrollCue={scrollToSignIn}
+        animateDelay={heroAnimateDelay}
+      />
+
+      {/* 2. Autonomous Marquee Strip */}
+      <MarqueeStrip />
+
+      {/* 3. Sign-in Workspace Section — Full-Height Scene (10–12rem desktop padding, 6–8rem tablet, ~4rem mobile) & Rounded 24px Editorial Panels */}
+      <section
+        id="section-signin"
+        className="band-primary min-h-0 xl:min-h-[92svh] flex flex-col justify-center py-16 md:py-24 lg:py-32 xl:py-48 scroll-mt-12"
+      >
+        <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+            {/* Left: Atmospheric Dark Panel with Cream Didone Serif Statement */}
+            <ScrollReveal className="lg:col-span-5 atmospheric-panel rounded-[24px] p-6 md:p-10 xl:p-14 flex flex-col justify-between">
+              <div>
+                <p className="meta-key text-[#9E9990] mb-4 sm:mb-6">Workspace Access</p>
+                <h2 className="type-serif-statement text-[#F7F3EA]">
+                  From raw spreadsheet to clear answers, in one run.
+                </h2>
+              </div>
+
+              <div className="mt-8 sm:mt-12 pt-6 sm:pt-8 border-t border-[#F7F3EA]/14 space-y-2 text-sm text-[#C5C0B5]">
+                <p>No setup, no formulas, no manual column mapping.</p>
+                <p className="text-sm xl:text-xs text-[#9E9990]">
+                  Your uploaded files stay inside your browser and are never stored.
+                </p>
+              </div>
+            </ScrollReveal>
+
+            {/* Right: Crisp Rounded 24px Sign-in Card */}
+            <ScrollReveal
+              delay={0.08}
+              className="lg:col-span-7 rounded-[24px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-6 md:p-10 xl:p-14"
+            >
+              <p className="meta-key mb-3 sm:mb-4">Sign In</p>
+              <h2 className="type-section">Continue to AutoAnalyst</h2>
+              <p className="mt-3 sm:mt-4 type-body text-[var(--band-secondary)]">
+                Sign in with Google or enter your basic details below to open the workspace.
+              </p>
+
+              {notice && (
+                <div
+                  role="status"
+                  className="mt-6 p-4 rounded-[12px] bg-[var(--band-alt-2)] text-[var(--band-fg)] text-sm"
+                >
+                  {notice}
+                </div>
+              )}
+
+              {/* Sign in with Google button */}
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                className="mt-6 sm:mt-8 w-full h-14 px-6 rounded-full btn-invert-solid text-sm font-medium flex items-center justify-between cursor-pointer group"
+              >
+                <span className="inline-flex items-center gap-3">
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65zM12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.4v3.1A12 12 0 0 0 12 24zM5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.57H1.4a12 12 0 0 0 0 10.86l3.99-3.1zM12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.57l3.99 3.1A7.17 7.17 0 0 1 12 4.75z"
+                    />
+                  </svg>
+                  <span>Sign in with Google</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-1"
+                >
+                  →
+                </span>
+              </button>
+
+              <p className="my-6 sm:my-8 meta-key">Or continue with basic details</p>
+
+              <form onSubmit={handleSubmit} noValidate className="space-y-5 sm:space-y-6">
+                <div>
+                  <label
+                    htmlFor="signin-name"
+                    className="block meta-key mb-2.5"
+                  >
+                    Your name
+                  </label>
+                  <input
+                    id="signin-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. Priya Deshmukh"
+                    className="w-full h-13 px-4 sm:px-5 rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-fg)] placeholder:text-[var(--band-muted)] text-base"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="signin-email"
+                    className="block meta-key mb-2.5"
+                  >
+                    Work or student email
+                  </label>
+                  <input
+                    id="signin-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. priya@company.in"
+                    className="w-full h-13 px-4 sm:px-5 rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-fg)] placeholder:text-[var(--band-muted)] text-base"
+                  />
+                </div>
+
+                <div>
+                  <span className="block meta-key mb-2.5">Who are you?</span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Your role"
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                  >
+                    {ROLES.map((item) => {
+                      const active = role === item;
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setRole(item)}
+                          className={`h-11 px-3 rounded-full text-sm sm:text-xs tracking-[0.02em] whitespace-nowrap cursor-pointer transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                            active
+                              ? 'bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)] font-medium'
+                              : 'btn-invert-surface text-[var(--band-secondary)]'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {error && (
+                  <p role="alert" className="text-sm text-[var(--band-fg)] bg-[var(--band-alt-2)] rounded-[12px] p-4">
+                    {error}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="mt-2 w-full h-14 px-6 rounded-full btn-invert-solid text-sm font-medium flex items-center justify-between cursor-pointer group"
+                >
+                  <span>Continue to AutoAnalyst</span>
+                  <span
+                    aria-hidden="true"
+                    className="transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-1"
+                  >
+                    →
+                  </span>
+                </button>
+              </form>
+            </ScrollReveal>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. How It Works editorial overview — Full-Height Scene with Giant Numbered Rows */}
+      <section
+        id="section-how-it-works"
+        aria-labelledby="heading-signin-how"
+        className="band-primary min-h-0 xl:min-h-[92svh] flex flex-col justify-center py-16 md:py-24 lg:py-32 xl:py-48 scroll-mt-12"
+      >
+        <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          <ScrollReveal className="atmospheric-panel rounded-[24px] p-6 md:p-10 lg:p-16 xl:p-24">
+            <p className="meta-key text-[#9E9990] mb-4 sm:mb-6">How It Works</p>
+            <h2
+              id="heading-signin-how"
+              className="type-serif-statement text-[#F7F3EA] max-w-[52rem]"
+            >
+              Three automatic steps. Clear answers in one run.
+            </h2>
+
+            <div className="mt-10 md:mt-16 xl:mt-24 border-t border-[#F7F3EA]/14">
+              {HOW_IT_WORKS_STEPS.map((step, idx) => (
+                <ScrollReveal
+                  key={step.num}
+                  delay={idx * 0.08}
+                  className="py-8 md:py-12 xl:py-16 border-b border-[#F7F3EA]/14 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 xl:gap-10 items-baseline"
+                >
+                  <div className="lg:col-span-2">
+                    <span className="text-5xl md:text-7xl xl:text-8xl font-light tracking-[-0.04em] leading-none text-[#F7F3EA]/90 tabular-nums">
+                      {step.num}
+                    </span>
+                  </div>
+                  <div className="lg:col-span-5">
+                    <h3 className="font-serif-display text-2xl md:text-4xl xl:text-5xl text-[#F7F3EA] leading-[1.1] sm:leading-[1.08]">
+                      {step.title}
+                    </h3>
+                  </div>
+                  <div className="lg:col-span-5">
+                    <p className="text-[15px] md:text-base xl:text-lg leading-relaxed text-[#C5C0B5]">
+                      {step.detail}
+                    </p>
+                  </div>
+                </ScrollReveal>
+              ))}
+            </div>
+          </ScrollReveal>
+        </div>
+      </section>
+    </main>
+  );
+}

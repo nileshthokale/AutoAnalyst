@@ -1,0 +1,6 @@
+{
+  "name": "AutoAnalyst",
+  "description": "Drop a file. Get answers your manager will love. Automatic browser-side data cleaning, column classification, charts, and plain-language executive reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
