@@ -231,11 +231,16 @@ export function PrivacyPage() {
                   remember your role. We never receive your Google password.
                 </p>
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
+                  When you sign in, your name, email and chosen role are also stored in our secure
+                  database (Neon) so we know who our users are. Your files, your results and your
+                  history are never sent to this database — they stay on your device.
+                </p>
+                <p className="type-body text-[#D8D3C8] max-w-[44rem]">
                   If you use the name-and-email option instead, those details (name, email and role)
-                  are stored only in your browser’s local storage. Signing out clears your sign-in
-                  session right away, while your saved analysis history remains on this device until
-                  you delete it. In every case, we never see, receive, or store the files you
-                  analyse or the results you generate.
+                  are kept in your browser for your session and stored in our database as described
+                  above. Signing out clears your sign-in session right away, while your saved
+                  analysis history remains on this device until you delete it. In every case, we
+                  never see, receive, or store the files you analyse or the results you generate.
                 </p>
               </div>
             </ScrollReveal>

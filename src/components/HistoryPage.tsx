@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatIndianNumber } from '../engine/formatters';
 import {
   formatHistoryDate,
@@ -8,30 +8,68 @@ import {
 import type { HistoryEntrySummary } from '../engine/historyStore';
 import { HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
 
+const NEW_DEVICE_NOTICE_SEEN_KEY = 'autoanalyst-history-new-device-notice-seen-v1';
+
+const NEW_DEVICE_NOTICE_TEXT =
+  "Your data lives on your other device. Your past analyses are stored only in the browser where you ran them — they are never uploaded to any server, so they can't appear here. Open AutoAnalyst on that device and browser to see them, or download the HTML report / ZIP from there to carry a copy anywhere.";
+
 interface HistoryPageProps {
   entries: HistoryEntrySummary[];
   isLoading?: boolean;
+  isSignedIn?: boolean;
   onOpenEntry: (id: string) => void;
   onDeleteEntry: (id: string) => void;
   onClearAll: () => void;
   onStartNewAnalysis: () => void;
   onExploreSamples: () => void;
+  onOpenPrivacy?: () => void;
 }
 
 export function HistoryPage({
   entries,
   isLoading = false,
+  isSignedIn = false,
   onOpenEntry,
   onDeleteEntry,
   onClearAll,
   onStartNewAnalysis,
   onExploreSamples,
+  onOpenPrivacy,
 }: HistoryPageProps) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [showNewDevicePopup, setShowNewDevicePopup] = useState(false);
+
+  // Show the one-time new-device popup once per browser when a signed-in user opens an empty History
+  useEffect(() => {
+    if (!isSignedIn || isLoading || entries.length > 0) return;
+    try {
+      if (window.localStorage.getItem(NEW_DEVICE_NOTICE_SEEN_KEY) === '1') {
+        return;
+      }
+      window.localStorage.setItem(NEW_DEVICE_NOTICE_SEEN_KEY, '1');
+      setShowNewDevicePopup(true);
+    } catch {
+      setShowNewDevicePopup(true);
+    }
+  }, [isSignedIn, isLoading, entries.length]);
+
+  useEffect(() => {
+    if (!showNewDevicePopup) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNewDevicePopup(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showNewDevicePopup]);
 
   const handleConfirmClearAll = () => {
     setConfirmClearAll(false);
     onClearAll();
+  };
+
+  const handleLearnMore = () => {
+    setShowNewDevicePopup(false);
+    onOpenPrivacy?.();
   };
 
   return (
@@ -113,11 +151,17 @@ export function HistoryPage({
             <ScrollReveal className="rounded-[24px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-8 md:p-14 xl:p-20">
               <p className="meta-key mb-4">No History Yet</p>
               <h2 className="font-serif-display text-2xl sm:text-4xl text-[var(--band-display)] max-w-[40rem]">
-                Completed analyses will appear here automatically.
+                {isSignedIn
+                  ? 'No saved analyses in this browser yet.'
+                  : 'Completed analyses will appear here automatically.'}
               </h2>
-              <p className="mt-4 type-body text-[var(--band-secondary)] max-w-[42rem]">
-                Run any spreadsheet or sample dataset and AutoAnalyst saves the full dashboard on
-                this device so you can revisit it anytime without re-uploading.
+              <p
+                data-testid={isSignedIn ? 'signed-in-empty-history-notice' : undefined}
+                className="mt-4 type-body text-[var(--band-secondary)] max-w-[46rem]"
+              >
+                {isSignedIn
+                  ? NEW_DEVICE_NOTICE_TEXT
+                  : 'Run any spreadsheet or sample dataset and AutoAnalyst saves the full dashboard on this device so you can revisit it anytime without re-uploading.'}
               </p>
               <div className="mt-8 flex flex-col sm:flex-row sm:flex-wrap gap-3">
                 <button
@@ -134,6 +178,15 @@ export function HistoryPage({
                 >
                   Try sample datasets
                 </button>
+                {isSignedIn && onOpenPrivacy && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacy}
+                    className="w-full sm:w-auto h-12 px-6 rounded-full btn-invert-subtle text-sm font-medium inline-flex items-center justify-center cursor-pointer"
+                  >
+                    Learn more
+                  </button>
+                )}
               </div>
             </ScrollReveal>
           ) : (
@@ -233,6 +286,52 @@ export function HistoryPage({
           )}
         </div>
       </section>
+
+      {/* One-time dismissible popup for signed-in users opening empty History on a new device/browser */}
+      {showNewDevicePopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-device-history-dialog-title"
+          data-testid="new-device-history-popup"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/55 backdrop-blur-[4px]"
+          onClick={() => setShowNewDevicePopup(false)}
+        >
+          <div
+            className="w-full max-w-[32rem] rounded-[24px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-6 sm:p-8 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="meta-key mb-3">Device-Only History</p>
+            <h2
+              id="new-device-history-dialog-title"
+              className="font-serif-display text-2xl sm:text-3xl text-[var(--band-display)] leading-snug"
+            >
+              Looking for your past analyses?
+            </h2>
+            <p className="mt-4 text-sm sm:text-base text-[var(--band-secondary)] leading-relaxed">
+              {NEW_DEVICE_NOTICE_TEXT}
+            </p>
+            <div className="mt-7 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+              {onOpenPrivacy && (
+                <button
+                  type="button"
+                  onClick={handleLearnMore}
+                  className="w-full sm:w-auto h-11 px-5 rounded-full btn-invert-subtle text-sm sm:text-xs font-medium inline-flex items-center justify-center cursor-pointer"
+                >
+                  Learn more
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNewDevicePopup(false)}
+                className="w-full sm:w-auto h-11 px-6 rounded-full btn-invert-solid text-sm sm:text-xs font-medium inline-flex items-center justify-center cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

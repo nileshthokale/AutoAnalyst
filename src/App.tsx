@@ -7,6 +7,7 @@ import { Preloader } from './components/Preloader';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
+import { registerUserInBackground } from './engine/registerUser';
 import {
   clearAllHistory,
   deleteHistoryEntry,
@@ -861,6 +862,7 @@ export default function App() {
                   onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
                   onComplete={(profile) => {
                     saveLiveUser(profile);
+                    registerUserInBackground(profile);
                     clearGatedToast();
                     setUser(profile);
                     setSignInNotice(null);
@@ -904,11 +906,13 @@ export default function App() {
                   <HistoryPage
                     entries={historyEntries}
                     isLoading={historyLoading}
+                    isSignedIn={Boolean(user && user.mode === 'live')}
                     onOpenEntry={handleOpenHistoryEntry}
                     onDeleteEntry={handleDeleteHistoryEntry}
                     onClearAll={handleClearAllHistory}
                     onStartNewAnalysis={() => handleNavigate('analyse', 'Upload file')}
                     onExploreSamples={() => handleNavigate('samples', 'Sample Data')}
+                    onOpenPrivacy={() => handleNavigate('privacy')}
                   />
                 </Suspense>
               )}
