@@ -47,6 +47,7 @@ export default defineConfig(({ command }) => {
             '/api/login',
             '/api/forgot',
             '/api/reset',
+            '/api/session',
           ]);
           server.middlewares.use(async (req, res, next) => {
             const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
@@ -84,7 +85,15 @@ export default defineConfig(({ command }) => {
                   res.end(JSON.stringify(payload));
                 },
               };
-              await mod.default({ method: req.method, body: rawBody }, apiRes);
+              await mod.default(
+                {
+                  method: req.method,
+                  body: rawBody,
+                  headers: req.headers,
+                  socket: { remoteAddress: req.socket?.remoteAddress },
+                },
+                apiRes
+              );
             } catch {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

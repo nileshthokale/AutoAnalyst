@@ -1,9 +1,15 @@
 import {
+  consumeRateLimit,
   createSqlClient,
+  enforcePostSecurity,
   ensureUsersSchema,
+  FORGOT_MAX_PER_IP_EMAIL_PER_HOUR,
   generateResetToken,
+  getClientIp,
   getDatabaseUrl,
   getResendApiKey,
+  HOUR_MS,
+  logSecurityEvent,
   normalizeEmail,
   parseJsonBody,
   RESET_TTL_MS,
@@ -20,13 +26,10 @@ export async function handleForgot(
     resendApiKey?: string | null;
     fetchImpl?: FetchLike;
     generateToken?: () => string;
+    nowMs?: () => number;
   }
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false });
-    return;
-  }
+  if (!enforcePostSecurity(req, res)) return;
 
   let sql = deps?.sql;
   if (!sql) {
@@ -53,29 +56,48 @@ export async function handleForgot(
     return;
   }
 
+  const ip = getClientIp(req);
+  const nowMs = (deps?.nowMs ?? Date.now)();
+
   try {
     await ensureUsersSchema(sql);
 
+    const rateCheck = await consumeRateLimit(sql, {
+      key: `${ip}:${email}`,
+      action: 'forgot',
+      maxCount: FORGOT_MAX_PER_IP_EMAIL_PER_HOUR,
+      windowMs: HOUR_MS,
+      nowMs,
+    });
+    if (!rateCheck.allowed) {
+      logSecurityEvent('rate_limit_blocked', { email, ip, action: 'forgot' });
+      // Return the exact same generic success response without leaking email existence
+      res.status(200).json({ ok: true });
+      return;
+    }
+
     const rows = await sql`
-      SELECT email, password_hash
+      SELECT id, email, password_hash
       FROM users
-      WHERE email = ${email}
+      WHERE lower(email) = ${email}
       LIMIT 1
     `;
 
-    const user = rows[0] as { email: string; password_hash?: string | null } | undefined;
+    const user = rows[0] as
+      | { id: number; email: string; password_hash?: string | null }
+      | undefined;
 
     if (user && user.password_hash) {
       const plainToken = (deps?.generateToken ?? generateResetToken)();
       const tokenHash = sha256Hex(plainToken);
-      const resetExpires = new Date(Date.now() + RESET_TTL_MS).toISOString();
+      const resetExpires = new Date(nowMs + RESET_TTL_MS).toISOString();
 
       await sql`
         UPDATE users
         SET
           reset_token_hash = ${tokenHash},
           reset_expires = ${resetExpires}
-        WHERE email = ${email}
+        WHERE id = ${user.id}
       `;
 
       const sent = await sendPasswordResetEmail(resendApiKey, email, plainToken, deps?.fetchImpl);
@@ -83,6 +105,8 @@ export async function handleForgot(
         res.status(500).json({ ok: false });
         return;
       }
+
+      logSecurityEvent('password_reset_requested', { email, ip });
     }
 
     res.status(200).json({ ok: true });

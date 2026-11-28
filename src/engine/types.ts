@@ -303,4 +303,5 @@ export interface UserProfile {
   role: 'Student' | 'Data Analyst' | 'Business';
   photo?: string;
   authProvider?: 'google' | 'email' | 'form';
+  sessionToken?: string;
 }

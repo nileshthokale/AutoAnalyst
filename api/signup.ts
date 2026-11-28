@@ -1,14 +1,20 @@
 import {
+  checkAndConsumeOtpSendLimits,
   createSqlClient,
+  enforcePostSecurity,
   ensureUsersSchema,
   generateOtpCode,
+  getClientIp,
   getDatabaseUrl,
   getResendApiKey,
   hashPassword,
+  logSecurityEvent,
   normalizeEmail,
   normalizeRole,
+  OTP_RESEND_COOLDOWN_SECONDS,
   OTP_TTL_MS,
   parseJsonBody,
+  sanitizeDisplayName,
   sendOtpEmail,
   sha256Hex,
 } from './_lib/auth.js';
@@ -22,13 +28,10 @@ export async function handleSignup(
     resendApiKey?: string | null;
     fetchImpl?: FetchLike;
     generateOtp?: () => string;
+    nowMs?: () => number;
   }
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false });
-    return;
-  }
+  if (!enforcePostSecurity(req, res)) return;
 
   let sql = deps?.sql;
   if (!sql) {
@@ -53,12 +56,12 @@ export async function handleSignup(
     return;
   }
 
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const name = sanitizeDisplayName(body.name);
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
   const role = normalizeRole(body.role);
 
-  if (!name || name.length > 120 || !email) {
+  if (!name || !email) {
     res.status(400).json({ ok: false, error: 'invalid-input' });
     return;
   }
@@ -73,13 +76,16 @@ export async function handleSignup(
     return;
   }
 
+  const ip = getClientIp(req);
+  const nowMs = (deps?.nowMs ?? Date.now)();
+
   try {
     await ensureUsersSchema(sql);
 
     const existingRows = await sql`
       SELECT id, password_hash, email_verified
       FROM users
-      WHERE email = ${email}
+      WHERE lower(email) = ${email}
       LIMIT 1
     `;
 
@@ -87,15 +93,31 @@ export async function handleSignup(
       | { id: number; password_hash?: string | null; email_verified?: boolean | null }
       | undefined;
 
-    if (existing && existing.password_hash && existing.email_verified === true) {
+    if (existing && existing.email_verified === true) {
       res.status(409).json({ ok: false, error: 'account-exists' });
+      return;
+    }
+
+    const rateCheck = await checkAndConsumeOtpSendLimits(sql, { email, ip, nowMs });
+    if (!rateCheck.allowed) {
+      logSecurityEvent('rate_limit_blocked', {
+        email,
+        ip,
+        action: 'signup',
+        reason: rateCheck.reason,
+      });
+      res.status(429).json({
+        ok: false,
+        error: 'rate-limited',
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      });
       return;
     }
 
     const passwordHash = await hashPassword(password);
     const plainCode = (deps?.generateOtp ?? generateOtpCode)();
     const otpHash = sha256Hex(plainCode);
-    const otpExpires = new Date(Date.now() + OTP_TTL_MS).toISOString();
+    const otpExpires = new Date(nowMs + OTP_TTL_MS).toISOString();
 
     if (!existing) {
       await sql`
@@ -108,7 +130,9 @@ export async function handleSignup(
           email_verified,
           otp_hash,
           otp_expires,
-          otp_attempts
+          otp_attempts,
+          failed_login_attempts,
+          login_locked_until
         )
         VALUES (
           ${name},
@@ -119,7 +143,9 @@ export async function handleSignup(
           false,
           ${otpHash},
           ${otpExpires},
-          0
+          0,
+          0,
+          null
         )
       `;
     } else {
@@ -127,6 +153,7 @@ export async function handleSignup(
         UPDATE users
         SET
           name = ${name},
+          email = ${email},
           role = ${role},
           provider = 'email',
           password_hash = ${passwordHash},
@@ -135,7 +162,7 @@ export async function handleSignup(
           otp_expires = ${otpExpires},
           otp_attempts = 0,
           last_seen = now()
-        WHERE email = ${email}
+        WHERE id = ${existing.id}
       `;
     }
 
@@ -145,7 +172,14 @@ export async function handleSignup(
       return;
     }
 
-    res.status(200).json({ ok: true, pendingVerification: true });
+    logSecurityEvent('signup', { email, ip });
+    logSecurityEvent('otp_sent', { email, ip, action: 'signup' });
+
+    res.status(200).json({
+      ok: true,
+      pendingVerification: true,
+      cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+    });
   } catch {
     res.status(500).json({ ok: false });
   }

@@ -1,10 +1,15 @@
 import {
+  checkAndConsumeOtpSendLimits,
   createSqlClient,
+  enforcePostSecurity,
   ensureUsersSchema,
   generateOtpCode,
+  getClientIp,
   getDatabaseUrl,
   getResendApiKey,
+  logSecurityEvent,
   normalizeEmail,
+  OTP_RESEND_COOLDOWN_SECONDS,
   OTP_TTL_MS,
   parseJsonBody,
   sendOtpEmail,
@@ -20,13 +25,10 @@ export async function handleResendOtp(
     resendApiKey?: string | null;
     fetchImpl?: FetchLike;
     generateOtp?: () => string;
+    nowMs?: () => number;
   }
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false });
-    return;
-  }
+  if (!enforcePostSecurity(req, res)) return;
 
   let sql = deps?.sql;
   if (!sql) {
@@ -49,26 +51,48 @@ export async function handleResendOtp(
   const email = body ? normalizeEmail(body.email) : null;
 
   if (!email) {
-    res.status(200).json({ ok: true });
+    res.status(200).json({ ok: true, cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS });
     return;
   }
+
+  const ip = getClientIp(req);
+  const nowMs = (deps?.nowMs ?? Date.now)();
 
   try {
     await ensureUsersSchema(sql);
 
+    // Enforce cooldown & hourly limits BEFORE checking user existence to prevent enumeration
+    const rateCheck = await checkAndConsumeOtpSendLimits(sql, { email, ip, nowMs });
+    if (!rateCheck.allowed) {
+      logSecurityEvent('rate_limit_blocked', {
+        email,
+        ip,
+        action: 'resend-otp',
+        reason: rateCheck.reason,
+      });
+      res.status(429).json({
+        ok: false,
+        error: 'rate-limited',
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      });
+      return;
+    }
+
     const rows = await sql`
-      SELECT email, email_verified
+      SELECT id, email, email_verified
       FROM users
-      WHERE email = ${email}
+      WHERE lower(email) = ${email}
       LIMIT 1
     `;
 
-    const user = rows[0] as { email: string; email_verified?: boolean | null } | undefined;
+    const user = rows[0] as
+      | { id: number; email: string; email_verified?: boolean | null }
+      | undefined;
 
     if (user && user.email_verified !== true) {
       const plainCode = (deps?.generateOtp ?? generateOtpCode)();
       const otpHash = sha256Hex(plainCode);
-      const otpExpires = new Date(Date.now() + OTP_TTL_MS).toISOString();
+      const otpExpires = new Date(nowMs + OTP_TTL_MS).toISOString();
 
       await sql`
         UPDATE users
@@ -76,7 +100,7 @@ export async function handleResendOtp(
           otp_hash = ${otpHash},
           otp_expires = ${otpExpires},
           otp_attempts = 0
-        WHERE email = ${email}
+        WHERE id = ${user.id}
       `;
 
       const sent = await sendOtpEmail(resendApiKey, email, plainCode, deps?.fetchImpl);
@@ -84,9 +108,11 @@ export async function handleResendOtp(
         res.status(500).json({ ok: false });
         return;
       }
+
+      logSecurityEvent('otp_sent', { email, ip, action: 'resend' });
     }
 
-    res.status(200).json({ ok: true });
+    res.status(200).json({ ok: true, cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS });
   } catch {
     res.status(500).json({ ok: false });
   }

@@ -1,12 +1,17 @@
 import {
   createSqlClient,
+  enforcePostSecurity,
   ensureUsersSchema,
+  getClientIp,
   getDatabaseUrl,
+  getSessionSecret,
+  logSecurityEvent,
   normalizeEmail,
   normalizeRole,
   OTP_MAX_ATTEMPTS,
   parseJsonBody,
   sha256Hex,
+  signSessionToken,
   timingSafeEqualHex,
 } from './_lib/auth.js';
 import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
@@ -14,13 +19,9 @@ import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
 export async function handleVerifyOtp(
   req: ApiRequest,
   res: ApiResponse,
-  deps?: { sql?: SqlExecutor; nowMs?: () => number }
+  deps?: { sql?: SqlExecutor; sessionSecret?: string | null; nowMs?: () => number }
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false });
-    return;
-  }
+  if (!enforcePostSecurity(req, res)) return;
 
   let sql = deps?.sql;
   if (!sql) {
@@ -30,6 +31,13 @@ export async function handleVerifyOtp(
       return;
     }
     sql = createSqlClient(databaseUrl);
+  }
+
+  const sessionSecret =
+    deps && 'sessionSecret' in deps ? deps.sessionSecret : getSessionSecret();
+  if (!sessionSecret) {
+    res.status(500).json({ ok: false });
+    return;
   }
 
   const body = parseJsonBody(req.body);
@@ -46,18 +54,21 @@ export async function handleVerifyOtp(
     return;
   }
 
+  const ip = getClientIp(req);
+
   try {
     await ensureUsersSchema(sql);
 
     const rows = await sql`
-      SELECT name, email, role, otp_hash, otp_expires, otp_attempts
+      SELECT id, name, email, role, otp_hash, otp_expires, otp_attempts
       FROM users
-      WHERE email = ${email}
+      WHERE lower(email) = ${email}
       LIMIT 1
     `;
 
     const user = rows[0] as
       | {
+          id: number;
           name?: string | null;
           email: string;
           role?: string | null;
@@ -78,6 +89,7 @@ export async function handleVerifyOtp(
       expiresMs <= now ||
       attempts >= OTP_MAX_ATTEMPTS
     ) {
+      logSecurityEvent('otp_failed', { email, ip, reason: 'invalid-or-expired' });
       res.status(400).json({ ok: false, error: 'invalid-or-expired' });
       return;
     }
@@ -91,8 +103,9 @@ export async function handleVerifyOtp(
         await sql`
           UPDATE users
           SET otp_hash = null, otp_expires = null, otp_attempts = 0
-          WHERE email = ${email}
+          WHERE id = ${user.id}
         `;
+        logSecurityEvent('otp_failed', { email, ip, reason: 'max-attempts-cleared' });
         res.status(400).json({ ok: false, error: 'invalid-or-expired' });
         return;
       }
@@ -100,8 +113,9 @@ export async function handleVerifyOtp(
       await sql`
         UPDATE users
         SET otp_attempts = ${nextAttempts}
-        WHERE email = ${email}
+        WHERE id = ${user.id}
       `;
+      logSecurityEvent('otp_failed', { email, ip, reason: 'wrong-code' });
       res.status(401).json({ ok: false, error: 'wrong-code' });
       return;
     }
@@ -109,21 +123,37 @@ export async function handleVerifyOtp(
     await sql`
       UPDATE users
       SET
+        email = ${email},
         email_verified = true,
         otp_hash = null,
         otp_expires = null,
         otp_attempts = 0,
+        failed_login_attempts = 0,
+        login_locked_until = null,
         last_seen = now()
-      WHERE email = ${email}
+      WHERE id = ${user.id}
     `;
+
+    const displayName = (user.name ?? '').trim() || email.split('@')[0];
+    const normalizedRole = normalizeRole(user.role);
+    const session = signSessionToken(
+      { email, name: displayName, role: normalizedRole, provider: 'email' },
+      sessionSecret,
+      Math.floor(now / 1000)
+    );
+
+    logSecurityEvent('otp_verified', { email, ip });
 
     res.status(200).json({
       ok: true,
       user: {
-        name: (user.name ?? '').trim() || email.split('@')[0],
-        email: user.email,
-        role: normalizeRole(user.role),
+        name: displayName,
+        email,
+        role: normalizedRole,
+        provider: 'email',
       },
+      token: session.token,
+      expiresAt: session.expiresAt,
     });
   } catch {
     res.status(500).json({ ok: false });

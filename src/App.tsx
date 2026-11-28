@@ -10,7 +10,6 @@ import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
-import { registerUserInBackground } from './engine/registerUser';
 import {
   clearAllHistory,
   deleteHistoryEntry,
@@ -118,6 +117,12 @@ function getInitialTheme(): ThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+const SIGNED_TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+
+function hasSignedTokenFormat(value: unknown): value is string {
+  return typeof value === 'string' && SIGNED_TOKEN_PATTERN.test(value.trim());
+}
+
 function loadSavedLiveUser(): UserProfile | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -132,20 +137,20 @@ function loadSavedLiveUser(): UserProfile | null {
       typeof parsed.email === 'string' &&
       parsed.email.trim().length > 0 &&
       parsed.role &&
-      VALID_ROLES.has(parsed.role)
+      VALID_ROLES.has(parsed.role) &&
+      hasSignedTokenFormat(parsed.sessionToken)
     ) {
       return {
         mode: 'live',
         name: parsed.name.trim(),
-        email: parsed.email.trim(),
+        email: parsed.email.trim().toLowerCase(),
         role: parsed.role,
         photo: isSafeHttpsUrl(parsed.photo) ? parsed.photo.trim() : undefined,
         authProvider:
-          parsed.authProvider === 'google' ||
-          parsed.authProvider === 'email' ||
-          parsed.authProvider === 'form'
+          parsed.authProvider === 'google' || parsed.authProvider === 'email'
             ? parsed.authProvider
-            : undefined,
+            : 'email',
+        sessionToken: parsed.sessionToken.trim(),
       };
     }
     window.localStorage.removeItem(LIVE_USER_STORAGE_KEY);
@@ -211,6 +216,8 @@ export default function App() {
         }
       : loadSavedLiveUser()
   );
+  // On the live site, never trust localStorage until GET /api/session verifies the signed token server-side
+  const [sessionVerified, setSessionVerified] = useState<boolean>(() => detectLocalMode());
   const [publicRoute, setPublicRoute] = useState<PublicPageRoute>(() => {
     if (typeof window === 'undefined') return { kind: 'app' };
     const parsed = parsePublicRoute(window.location.pathname);
@@ -220,10 +227,7 @@ export default function App() {
     }
     return parsed;
   });
-  const [step, setStep] = useState<AppStep>(() => {
-    if (detectLocalMode()) return 'upload';
-    return loadSavedLiveUser() ? 'upload' : 'signin';
-  });
+  const [step, setStep] = useState<AppStep>(() => (detectLocalMode() ? 'upload' : 'signin'));
   const [activeNav, setActiveNav] = useState<NavTarget>(() => {
     if (typeof window === 'undefined') return 'home';
     const initial = parsePublicRoute(window.location.pathname);
@@ -337,8 +341,82 @@ export default function App() {
     }
   }, []);
 
+  // Verify any stored live session token against the server on mount; reject fake/tampered/expired localStorage entries
+  useEffect(() => {
+    if (isLocalMode) return;
+    const token = user?.mode === 'live' ? user.sessionToken : undefined;
+    if (!token || sessionVerified) return;
+
+    let cancelled = false;
+    void fetch('/api/session', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          user?: { name?: string; email?: string; role?: string; provider?: string };
+        };
+        if (res.ok && data.ok && data.user?.email) {
+          const verifiedRole: UserProfile['role'] = VALID_ROLES.has(
+            data.user.role as UserProfile['role']
+          )
+            ? (data.user.role as UserProfile['role'])
+            : 'Data Analyst';
+          const verifiedProfile: UserProfile = {
+            mode: 'live',
+            name: (data.user.name ?? '').trim() || data.user.email.split('@')[0],
+            email: data.user.email.trim().toLowerCase(),
+            role: verifiedRole,
+            photo: user?.photo,
+            authProvider: data.user.provider === 'google' ? 'google' : 'email',
+            sessionToken: token,
+          };
+          saveLiveUser(verifiedProfile);
+          setUser(verifiedProfile);
+          setSessionVerified(true);
+          setStep((prev) => (prev === 'signin' ? 'upload' : prev));
+        } else {
+          clearSavedLiveUser();
+          setUser(null);
+          setSessionVerified(false);
+          setStep((prev) => (prev === 'upload' ? 'signin' : prev));
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearSavedLiveUser();
+        setUser(null);
+        setSessionVerified(false);
+        setStep((prev) => (prev === 'upload' ? 'signin' : prev));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocalMode, user?.mode, user?.sessionToken, user?.photo, sessionVerified]);
+
+  // Re-verify immediately if localStorage is manually edited or cleared across tabs/DevTools
+  useEffect(() => {
+    if (isLocalMode || typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== LIVE_USER_STORAGE_KEY) return;
+      const nextStored = loadSavedLiveUser();
+      setSessionVerified(false);
+      setUser(nextStored);
+      if (!nextStored) {
+        setStep((prev) => (prev === 'upload' ? 'signin' : prev));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [isLocalMode]);
+
   // Local mode never exposes /login — redirect straight into the tool immediately.
-  // Also redirect already signed-in Live users away from /login into the workspace.
+  // Also redirect already server-verified Live users away from /login into the workspace.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const currentParsed = parsePublicRoute(window.location.pathname);
@@ -351,13 +429,13 @@ export default function App() {
       setActiveNav('home');
       return;
     }
-    if (!isLocalMode && user?.mode === 'live' && publicRoute.kind === 'login') {
+    if (!isLocalMode && sessionVerified && user?.mode === 'live' && publicRoute.kind === 'login') {
       syncHistoryPath('/', true);
       setPublicRoute({ kind: 'app' });
       setStep(report ? 'dashboard' : 'upload');
       setActiveNav(report ? 'dashboard' : 'home');
     }
-  }, [isLocalMode, user, publicRoute.kind, report, syncHistoryPath]);
+  }, [isLocalMode, sessionVerified, user, publicRoute.kind, report, syncHistoryPath]);
 
   // Keep browser Back / Forward history in sync for /login, /tools/*, /guides/*, and /
   useEffect(() => {
@@ -371,7 +449,7 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'auto' });
         return;
       }
-      if (!isLocalMode && user?.mode === 'live' && next.kind === 'login') {
+      if (!isLocalMode && sessionVerified && user?.mode === 'live' && next.kind === 'login') {
         syncHistoryPath('/', true);
         setPublicRoute({ kind: 'app' });
         setStep('upload');
@@ -426,7 +504,8 @@ export default function App() {
     [clearGatedToast, isLocalMode, syncHistoryPath]
   );
 
-  const isLiveGuest = !isLocalMode && (!user || user.mode === 'local');
+  const verifiedUser = isLocalMode || sessionVerified ? user : null;
+  const isLiveGuest = !isLocalMode && (!verifiedUser || verifiedUser.mode === 'local');
   const isGuestSampleActive =
     isLiveGuest &&
     (dataset?.fileFormat === 'Sample' ||
@@ -439,6 +518,7 @@ export default function App() {
     if (!isLocalHostname()) {
       if (user?.mode === 'local') {
         setUser(null);
+        setSessionVerified(false);
       }
       const allowedGuestStep =
         (step === 'processing' || step === 'dashboard') &&
@@ -446,7 +526,7 @@ export default function App() {
           report?.fileFormat === 'Sample' ||
           activeHistoryMeta !== null);
       if (
-        (!user || user.mode === 'local') &&
+        (!verifiedUser || verifiedUser.mode === 'local') &&
         step !== 'signin' &&
         step !== 'history' &&
         step !== 'how-it-works' &&
@@ -457,7 +537,7 @@ export default function App() {
         setActiveNav('home');
       }
     }
-  }, [user, step, dataset, report, activeHistoryMeta]);
+  }, [user, verifiedUser, step, dataset, report, activeHistoryMeta]);
 
   const toggleTheme = () => {
     const root = document.documentElement;
@@ -559,12 +639,13 @@ export default function App() {
   };
 
   const handleLoginComplete = (profile: UserProfile) => {
-    saveLiveUser(profile);
-    if (profile.authProvider === 'google') {
-      registerUserInBackground(profile);
+    if (!isLocalMode && !hasSignedTokenFormat(profile.sessionToken)) {
+      return;
     }
+    saveLiveUser(profile);
     clearGatedToast();
     setUser(profile);
+    setSessionVerified(true);
     setLoginNotice(null);
     setUploadError(null);
 
@@ -627,6 +708,7 @@ export default function App() {
     pendingScrollIdRef.current = null;
     loginReturnRef.current = null;
     saveLoginReturnTarget(null);
+    setSessionVerified(false);
     setUser(null);
     setDataset(null);
     setOverrides({});
@@ -1041,7 +1123,7 @@ export default function App() {
         onOpenLogin={() => openLoginPage()}
         onSignOut={handleSignOut}
         isLocalMode={isLocalMode}
-        user={user}
+        user={verifiedUser}
         hasActiveReport={report !== null}
       />
 

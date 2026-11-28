@@ -1,52 +1,30 @@
 import {
   createSqlClient,
+  enforcePostSecurity,
   ensureUsersSchema,
+  getClientIp,
   getDatabaseUrl,
-  normalizeEmail,
+  getSessionSecret,
+  logSecurityEvent,
   normalizeRole,
   parseJsonBody,
+  signSessionToken,
+  verifyGoogleIdTokenServer,
 } from './_lib/auth.js';
-import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
-
-interface RegisterPayload {
-  name: string;
-  email: string;
-  role: string;
-  provider: 'google' | 'form';
-}
-
-function validatePayload(rawBody: unknown): RegisterPayload | null {
-  const body = parseJsonBody(rawBody);
-  if (!body) return null;
-
-  const rawName = typeof body.name === 'string' ? body.name.trim() : '';
-  const email = normalizeEmail(body.email);
-  const role = normalizeRole(body.role);
-  const rawProvider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
-
-  if (!rawName || rawName.length > 120) return null;
-  if (!email) return null;
-
-  const provider: 'google' | 'form' = rawProvider === 'google' ? 'google' : 'form';
-
-  return {
-    name: rawName,
-    email,
-    role,
-    provider,
-  };
-}
+import type { ApiRequest, ApiResponse, FetchLike, SqlExecutor } from './_lib/auth.js';
 
 export async function handleRegister(
   req: ApiRequest,
   res: ApiResponse,
-  deps?: { sql?: SqlExecutor }
-): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false });
-    return;
+  deps?: {
+    sql?: SqlExecutor;
+    sessionSecret?: string | null;
+    fetchImpl?: FetchLike;
+    expectedClientId?: string | null;
+    nowMs?: () => number;
   }
+): Promise<void> {
+  if (!enforcePostSecurity(req, res)) return;
 
   let sql = deps?.sql;
   if (!sql) {
@@ -58,28 +36,95 @@ export async function handleRegister(
     sql = createSqlClient(databaseUrl);
   }
 
-  const payload = validatePayload(req.body);
-  if (!payload) {
-    res.status(400).json({ ok: false });
+  const sessionSecret =
+    deps && 'sessionSecret' in deps ? deps.sessionSecret : getSessionSecret();
+  if (!sessionSecret) {
+    res.status(500).json({ ok: false });
+    return;
+  }
+
+  const body = parseJsonBody(req.body);
+  if (!body || typeof body.credential !== 'string' || !body.credential.trim()) {
+    res.status(401).json({ ok: false, error: 'invalid-google-token' });
+    return;
+  }
+
+  const role = normalizeRole(body.role);
+  const ip = getClientIp(req);
+  const nowMs = (deps?.nowMs ?? Date.now)();
+
+  const verifiedGoogle = await verifyGoogleIdTokenServer(body.credential, {
+    fetchImpl: deps?.fetchImpl,
+    ...(deps && 'expectedClientId' in deps ? { expectedClientId: deps.expectedClientId } : {}),
+    nowSeconds: Math.floor(nowMs / 1000),
+  });
+
+  if (!verifiedGoogle) {
+    logSecurityEvent('login_failed', { ip, reason: 'invalid-google-token' });
+    res.status(401).json({ ok: false, error: 'invalid-google-token' });
     return;
   }
 
   try {
     await ensureUsersSchema(sql);
 
-    await sql`
-      INSERT INTO users (name, email, role, provider, email_verified)
-      VALUES (${payload.name}, ${payload.email}, ${payload.role}, ${payload.provider}, true)
-      ON CONFLICT (email) DO UPDATE
-      SET
-        name = EXCLUDED.name,
-        role = EXCLUDED.role,
-        provider = EXCLUDED.provider,
-        email_verified = true,
-        last_seen = now()
+    const existingRows = await sql`
+      SELECT id, email, provider
+      FROM users
+      WHERE lower(email) = ${verifiedGoogle.email}
+      LIMIT 1
     `;
 
-    res.status(200).json({ ok: true });
+    const existing = existingRows[0] as
+      | { id: number; email: string; provider?: string | null }
+      | undefined;
+
+    if (existing) {
+      // Preserve existing password_hash (if user also signed up with email/password) on the SAME single row
+      await sql`
+        UPDATE users
+        SET
+          name = ${verifiedGoogle.name},
+          email = ${verifiedGoogle.email},
+          role = ${role},
+          email_verified = true,
+          failed_login_attempts = 0,
+          login_locked_until = null,
+          last_seen = now()
+        WHERE id = ${existing.id}
+      `;
+    } else {
+      await sql`
+        INSERT INTO users (name, email, role, provider, email_verified)
+        VALUES (${verifiedGoogle.name}, ${verifiedGoogle.email}, ${role}, 'google', true)
+      `;
+    }
+
+    const session = signSessionToken(
+      {
+        email: verifiedGoogle.email,
+        name: verifiedGoogle.name,
+        role,
+        provider: 'google',
+      },
+      sessionSecret,
+      Math.floor(nowMs / 1000)
+    );
+
+    logSecurityEvent('google_signin', { email: verifiedGoogle.email, ip });
+
+    res.status(200).json({
+      ok: true,
+      user: {
+        name: verifiedGoogle.name,
+        email: verifiedGoogle.email,
+        role,
+        photo: verifiedGoogle.photo,
+        provider: 'google',
+      },
+      token: session.token,
+      expiresAt: session.expiresAt,
+    });
   } catch {
     res.status(500).json({ ok: false });
   }

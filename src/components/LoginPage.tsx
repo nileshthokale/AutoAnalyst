@@ -61,6 +61,7 @@ export function LoginPage({
   const [verifyInfo, setVerifyInfo] = useState<string | null>(null);
   const [resendStatus, setResendStatus] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   // Forgot password view state
   const [forgotEmail, setForgotEmail] = useState('');
@@ -72,6 +73,7 @@ export function LoginPage({
   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
   const [googleBtnFailed, setGoogleBtnFailed] = useState(false);
   const [pendingGoogleUser, setPendingGoogleUser] = useState<GoogleIdentityProfile | null>(null);
+  const [pendingGoogleCredential, setPendingGoogleCredential] = useState<string | null>(null);
   const [googleRole, setGoogleRole] = useState<UserProfile['role']>('Data Analyst');
 
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -87,6 +89,53 @@ export function LoginPage({
   onCompleteRef.current = onComplete;
 
   const googleClientId = getGoogleClientId();
+
+  const exchangeGoogleCredentialForSession = async (
+    credential: string,
+    role: UserProfile['role'],
+    parsed: GoogleIdentityProfile
+  ) => {
+    setIsSubmitting(true);
+    setError(null);
+    setGoogleNotice(null);
+    try {
+      const res = await fetch('/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          credential,
+          role,
+          provider: 'google',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        user?: { name?: string; email?: string; role?: string; photo?: string };
+      };
+      if (res.ok && data.ok && data.user?.email && data.token) {
+        onCompleteRef.current({
+          mode: 'live',
+          name: (data.user.name ?? '').trim() || parsed.name,
+          email: data.user.email,
+          role: normalizeUserRole(data.user.role ?? role),
+          photo: data.user.photo ?? parsed.photo,
+          authProvider: 'google',
+          sessionToken: data.token,
+        });
+        return;
+      }
+      setGoogleNotice(
+        'We could not verify that Google sign-in right now. Please try again or use your email and password below.'
+      );
+    } catch {
+      setGoogleNotice(
+        'We could not reach the server to finish Google sign-in. Please try again in a moment.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // Mount real Google Identity Services sign-in button only when VITE_GOOGLE_CLIENT_ID is configured
   useEffect(() => {
@@ -123,16 +172,10 @@ export function LoginPage({
 
             const savedRole = getSavedGoogleRole(parsed.email);
             if (savedRole) {
-              onCompleteRef.current({
-                mode: 'live',
-                name: parsed.name,
-                email: parsed.email,
-                role: savedRole,
-                photo: parsed.photo,
-                authProvider: 'google',
-              });
+              void exchangeGoogleCredentialForSession(response.credential, savedRole, parsed);
             } else {
               setGoogleRole('Data Analyst');
+              setPendingGoogleCredential(response.credential);
               setPendingGoogleUser(parsed);
             }
           },
@@ -163,6 +206,15 @@ export function LoginPage({
       cancelled = true;
     };
   }, [googleClientId, theme, pendingGoogleUser, cardView]);
+
+  // 60-second visible countdown timer for Resend OTP
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   useEffect(() => {
     if (cardView === 'verify-otp') {
@@ -195,16 +247,9 @@ export function LoginPage({
 
   const handleGoogleRoleComplete = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pendingGoogleUser) return;
+    if (!pendingGoogleUser || !pendingGoogleCredential || isSubmitting) return;
     saveGoogleRole(pendingGoogleUser.email, googleRole);
-    onComplete({
-      mode: 'live',
-      name: pendingGoogleUser.name,
-      email: pendingGoogleUser.email,
-      role: googleRole,
-      photo: pendingGoogleUser.photo,
-      authProvider: 'google',
-    });
+    void exchangeGoogleCredentialForSession(pendingGoogleCredential, googleRole, pendingGoogleUser);
   };
 
   const switchTab = (tab: AuthTab) => {
@@ -259,6 +304,8 @@ export function LoginPage({
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         pendingVerification?: boolean;
+        cooldownSeconds?: number;
+        retryAfterSeconds?: number;
         error?: string;
       };
 
@@ -268,12 +315,21 @@ export function LoginPage({
         setVerifyInfo(null);
         setResendStatus(null);
         setError(null);
+        setResendCooldown(Math.max(1, Number(data.cooldownSeconds) || 60));
         setCardView('verify-otp');
         return;
       }
 
       if (res.status === 409 || data.error === 'account-exists') {
         setError('This email already has an account — use Log in.');
+        return;
+      }
+
+      if (res.status === 429 || data.error === 'rate-limited') {
+        const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
+        setError(
+          `Please wait ${waitSecs} seconds before requesting another verification code.`
+        );
         return;
       }
 
@@ -318,17 +374,24 @@ export function LoginPage({
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
+        token?: string;
         user?: { name?: string; email?: string; role?: string };
       };
 
-      if (res.ok && data.ok && data.user?.email) {
+      if (res.ok && data.ok && data.user?.email && data.token) {
         onComplete({
           mode: 'live',
           name: (data.user.name ?? '').trim() || data.user.email.split('@')[0],
           email: data.user.email,
           role: normalizeUserRole(data.user.role),
           authProvider: 'email',
+          sessionToken: data.token,
         });
+        return;
+      }
+
+      if (res.status === 429 || data.error === 'account-locked') {
+        setError('Too many failed attempts. Try again after 15 minutes.');
         return;
       }
 
@@ -338,14 +401,26 @@ export function LoginPage({
         setResendStatus(null);
         setError(null);
         setVerifyInfo('This account is not verified yet — we just sent you a fresh code.');
+        setResendCooldown(60);
         setCardView('verify-otp');
         void fetch('/api/resend-otp', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: trimmedEmail }),
-        }).catch(() => {
-          // Best-effort resend; user can also tap Resend code in the verification view
-        });
+        })
+          .then(async (resendRes) => {
+            const resendData = (await resendRes.json().catch(() => ({}))) as {
+              cooldownSeconds?: number;
+              retryAfterSeconds?: number;
+            };
+            const secs = Number(resendData.retryAfterSeconds ?? resendData.cooldownSeconds);
+            if (Number.isFinite(secs) && secs > 0) {
+              setResendCooldown(Math.ceil(secs));
+            }
+          })
+          .catch(() => {
+            // Best-effort resend; user can also tap Resend code after countdown
+          });
         return;
       }
 
@@ -389,16 +464,18 @@ export function LoginPage({
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
+        token?: string;
         user?: { name?: string; email?: string; role?: string };
       };
 
-      if (res.ok && data.ok && data.user?.email) {
+      if (res.ok && data.ok && data.user?.email && data.token) {
         onComplete({
           mode: 'live',
           name: (data.user.name ?? '').trim() || data.user.email.split('@')[0],
           email: data.user.email,
           role: normalizeUserRole(data.user.role),
           authProvider: 'email',
+          sessionToken: data.token,
         });
         return;
       }
@@ -425,7 +502,7 @@ export function LoginPage({
   };
 
   const handleResendCode = async () => {
-    if (isResending || !verifyEmail) return;
+    if (isResending || resendCooldown > 0 || !verifyEmail) return;
     setIsResending(true);
     setError(null);
     setResendStatus(null);
@@ -437,10 +514,22 @@ export function LoginPage({
         body: JSON.stringify({ email: verifyEmail }),
       });
 
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        cooldownSeconds?: number;
+        retryAfterSeconds?: number;
+        error?: string;
+      };
+
       if (res.ok) {
         setOtpCode('');
+        setResendCooldown(Math.max(1, Number(data.cooldownSeconds) || 60));
         setResendStatus('A new code is on its way.');
         otpInputRef.current?.focus();
+      } else if (res.status === 429 || data.error === 'rate-limited') {
+        const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
+        setResendCooldown(waitSecs);
+        setError(`Please wait ${waitSecs} seconds before requesting another code.`);
       } else {
         setError('We could not send a new code right now. Please try again in a moment.');
       }
@@ -603,7 +692,10 @@ export function LoginPage({
 
                   <button
                     type="button"
-                    onClick={() => setPendingGoogleUser(null)}
+                    onClick={() => {
+                      setPendingGoogleUser(null);
+                      setPendingGoogleCredential(null);
+                    }}
                     className="w-full min-h-[44px] text-xs text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
                   >
                     Use a different account
@@ -694,10 +786,19 @@ export function LoginPage({
                     <button
                       type="button"
                       onClick={handleResendCode}
-                      disabled={isResending}
-                      className="min-h-[44px] text-xs font-medium text-[var(--band-fg)] link-slide cursor-pointer disabled:opacity-60"
+                      disabled={isResending || resendCooldown > 0}
+                      data-testid="resend-otp-button"
+                      className={`min-h-[44px] text-xs font-medium tabular-nums ${
+                        isResending || resendCooldown > 0
+                          ? 'text-[var(--band-muted)] cursor-not-allowed opacity-70'
+                          : 'text-[var(--band-fg)] link-slide cursor-pointer'
+                      }`}
                     >
-                      {isResending ? 'Sending code…' : 'Resend code'}
+                      {isResending
+                        ? 'Sending code…'
+                        : resendCooldown > 0
+                          ? `Resend code in ${resendCooldown}s`
+                          : 'Resend code'}
                     </button>
                     <button
                       type="button"
@@ -706,6 +807,7 @@ export function LoginPage({
                         setError(null);
                         setResendStatus(null);
                         setVerifyInfo(null);
+                        setResendCooldown(0);
                       }}
                       className="min-h-[44px] text-xs text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
                     >
