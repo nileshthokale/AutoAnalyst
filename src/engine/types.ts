@@ -167,7 +167,35 @@ export type ChartKind =
   | 'ordered_bar'
   | 'line_trend'
   | 'ranked_bar'
-  | 'scatter';
+  | 'scatter'
+  | 'box_plot'
+  | 'correlation_heatmap'
+  | 'donut';
+
+export interface BoxPlotSpec {
+  min: number;
+  whiskerLow: number;
+  q1: number;
+  median: number;
+  q3: number;
+  whiskerHigh: number;
+  max: number;
+  iqr: number;
+  outliers: number[];
+  outlierCount: number;
+  count: number;
+}
+
+export interface CorrelationHeatmapSpec {
+  labels: string[];
+  shortLabels: string[];
+  matrix: number[][];
+  strongestPair?: {
+    labelA: string;
+    labelB: string;
+    r: number;
+  };
+}
 
 export interface ChartDataPoint {
   label: string;
@@ -194,6 +222,10 @@ export interface ChartSpec {
   basis: string;
   highlightIndex?: number;
   trendSlope?: number;
+  boxPlot?: BoxPlotSpec;
+  heatmap?: CorrelationHeatmapSpec;
+  donutTotal?: number;
+  entityNoun?: string;
 }
 
 export interface PrimaryMetricSummary {

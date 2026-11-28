@@ -1,3 +1,4 @@
+import { formatIndianNumber, formatMeasure, formatPercent } from './formatters';
 import type { AnalysisReport, ChartSpec } from './types';
 
 export type DashboardStyle = 'executive' | 'analyst' | 'visual' | 'present' | 'compact';
@@ -143,7 +144,10 @@ export function selectExecutiveCharts(charts: ChartSpec[]): ChartSpec[] {
   const preferredOrder: ChartSpec['kind'][] = [
     'line_trend',
     'ranked_bar',
+    'donut',
     'ordered_bar',
+    'box_plot',
+    'correlation_heatmap',
     'bar',
     'scatter',
     'histogram',
@@ -170,6 +174,43 @@ export function selectExecutiveCharts(charts: ChartSpec[]): ChartSpec[] {
  * Generates a concise one-line takeaway for a chart based strictly on its parsed data points.
  */
 export function buildChartTakeaway(chart: ChartSpec): string {
+  if (chart.kind === 'box_plot' && chart.boxPlot) {
+    const bp = chart.boxPlot;
+    const medianStr = formatMeasure(bp.median, {
+      isCurrency: chart.isCurrencyY ?? chart.isCurrencyX,
+      isPercentage: chart.isPercentageY,
+      compact: false,
+    });
+    if (bp.outlierCount === 0) {
+      return `Median ${chart.xLabel} is ${medianStr} with 0 outliers outside the typical range.`;
+    }
+    return `Median ${chart.xLabel} is ${medianStr} with ${formatIndianNumber(bp.outlierCount)} ${bp.outlierCount === 1 ? 'outlier' : 'outliers'} flagged outside the typical range.`;
+  }
+
+  if (chart.kind === 'correlation_heatmap' && chart.heatmap) {
+    const sp = chart.heatmap.strongestPair;
+    if (sp) {
+      const sign = sp.r >= 0 ? '+' : '−';
+      const absStr = Math.abs(sp.r).toFixed(2);
+      const direction =
+        sp.r >= 0.25
+          ? 'move together'
+          : sp.r <= -0.25
+            ? 'move in opposite directions'
+            : 'show the clearest link';
+      return `Strongest pair: ${sp.labelA} and ${sp.labelB} ${direction} (r = ${sign}${absStr}).`;
+    }
+    return chart.subtitle;
+  }
+
+  if (chart.kind === 'donut' && chart.data.length > 0) {
+    const total = chart.donutTotal ?? chart.data.reduce((s, d) => s + d.value, 0);
+    const peak = chart.data.reduce((b, d) => (d.value > b.value ? d : b), chart.data[0]);
+    const sharePct = total > 0 ? (peak.value / total) * 100 : 0;
+    const noun = chart.entityNoun ?? 'records';
+    return `${peak.label} is the largest share at ${formatPercent(sharePct)} of ${formatIndianNumber(total)} ${noun}.`;
+  }
+
   if (chart.data.length === 0) return chart.subtitle;
 
   if (chart.kind === 'line_trend' && chart.data.length >= 2) {

@@ -10,6 +10,7 @@ import { SeoLandingContent } from './SeoLandingContent';
 
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
+  onPasteData: (text: string) => void;
   onSampleSelected: (sample: SampleDatasetMeta) => void;
   errorMessage: string | null;
   onClearError: () => void;
@@ -41,6 +42,7 @@ const HOW_IT_WORKS_STEPS = [
 
 export function UploadScreen({
   onFileSelected,
+  onPasteData,
   onSampleSelected,
   errorMessage,
   onClearError,
@@ -50,6 +52,9 @@ export function UploadScreen({
 }: UploadScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [inputMode, setInputMode] = useState<'file' | 'paste'>('file');
+  const [pastedText, setPastedText] = useState('');
+  const [pasteInlineError, setPasteInlineError] = useState<string | null>(null);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -117,19 +122,30 @@ export function UploadScreen({
           </ScrollReveal>
 
           {/* Friendly error block */}
-          {errorMessage && (
+          {(errorMessage || pasteInlineError) && (
             <div
               role="alert"
               className="mt-8 sm:mt-12 p-5 sm:p-8 rounded-[20px] atmospheric-panel flex flex-col sm:flex-row sm:items-start justify-between gap-4 sm:gap-6 animate-toast-in"
             >
               <div>
-                <p className="meta-key text-[#C5C0B5]">File error</p>
-                <p className="mt-2 type-body text-[#F7F3EA]">We couldn’t read that file</p>
-                <p className="mt-1 text-sm text-[#C5C0B5] max-w-[48rem]">{errorMessage}</p>
+                <p className="meta-key text-[#C5C0B5]">
+                  {inputMode === 'paste' ? 'Paste error' : 'File error'}
+                </p>
+                <p className="mt-2 type-body text-[#F7F3EA]">
+                  {inputMode === 'paste'
+                    ? 'We couldn’t read that pasted table'
+                    : 'We couldn’t read that file'}
+                </p>
+                <p className="mt-1 text-sm text-[#C5C0B5] max-w-[48rem]">
+                  {pasteInlineError ?? errorMessage}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={onClearError}
+                onClick={() => {
+                  setPasteInlineError(null);
+                  onClearError();
+                }}
                 aria-label="Dismiss error message"
                 className="min-h-[44px] xl:min-h-0 text-xs px-5 py-2.5 xl:px-4 xl:py-2 rounded-full bg-[#F7F3EA] text-[#111114] hover:opacity-85 transition-opacity shrink-0 self-start cursor-pointer"
               >
@@ -138,68 +154,178 @@ export function UploadScreen({
             </div>
           )}
 
-          {/* Rounded 24px Visual Aurora Drag-and-Drop Panel */}
-          <ScrollReveal delay={0.08}>
+          {/* Input Mode Switcher: Upload file | Paste data */}
+          <ScrollReveal delay={0.05} className="mt-10 md:mt-12 xl:mt-14">
             <div
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              className={`mt-10 md:mt-12 xl:mt-16 p-6 md:p-10 lg:p-14 xl:p-20 rounded-[24px] border border-[var(--line-hairline)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isDragging ? 'atmospheric-panel scale-[1.005]' : 'aurora-panel'
-              }`}
+              role="tablist"
+              aria-label="Choose how to provide your data"
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)]"
             >
-              <input
-                ref={inputRef}
-                id="file-upload-input"
-                type="file"
-                accept=".csv,.xlsx,.xls,.json,.xml,.tsv"
-                onChange={handleFileChange}
-                aria-label="Upload data file (CSV, Excel, JSON, or XML)"
-                className="sr-only"
-              />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inputMode === 'file'}
+                onClick={() => {
+                  setInputMode('file');
+                  setPasteInlineError(null);
+                  onClearError();
+                }}
+                className={`h-10 px-5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  inputMode === 'file'
+                    ? 'bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)]'
+                    : 'text-[var(--band-secondary)] hover:text-[var(--band-fg)]'
+                }`}
+              >
+                Upload file
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inputMode === 'paste'}
+                onClick={() => {
+                  setInputMode('paste');
+                  setPasteInlineError(null);
+                  onClearError();
+                }}
+                className={`h-10 px-5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  inputMode === 'paste'
+                    ? 'bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)]'
+                    : 'text-[var(--band-secondary)] hover:text-[var(--band-fg)]'
+                }`}
+              >
+                Paste data
+              </button>
+            </div>
+          </ScrollReveal>
 
-              <div className="max-w-[48rem]">
-                <p
-                  className={`meta-key ${
-                    isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/65 dark:text-[#F7F3EA]/70'
-                  }`}
-                >
-                  CSV · Excel (.xlsx) · JSON · XML · Up to {MAX_FILE_SIZE_MB} MB
-                </p>
+          {/* Rounded 24px Visual Aurora Drag-and-Drop OR Paste Table Panel */}
+          <ScrollReveal delay={0.08}>
+            {inputMode === 'file' ? (
+              <div
+                onDrop={handleDrop}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                className={`mt-4 p-6 md:p-10 lg:p-14 xl:p-20 rounded-[24px] border border-[var(--line-hairline)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  isDragging ? 'atmospheric-panel scale-[1.005]' : 'aurora-panel'
+                }`}
+              >
+                <input
+                  ref={inputRef}
+                  id="file-upload-input"
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.json,.xml,.tsv"
+                  onChange={handleFileChange}
+                  aria-label="Upload data file (CSV, Excel, JSON, or XML)"
+                  className="sr-only"
+                />
 
-                <h3
-                  className={`mt-4 sm:mt-6 font-serif-display text-2xl md:text-4xl xl:text-5xl leading-[1.12] sm:leading-[1.08] ${
-                    isDragging ? 'text-[#F7F3EA]' : 'text-[#111114] dark:text-[#F7F3EA]'
-                  }`}
-                >
-                  {isDragging
-                    ? 'Release to analyse your file now.'
-                    : 'Drag and drop your file anywhere in this panel.'}
-                </h3>
-
-                <div className="mt-8 sm:mt-12 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-4 sm:gap-6">
-                  <button
-                    type="button"
-                    onClick={() => inputRef.current?.click()}
-                    className={`w-full sm:w-auto h-14 px-6 sm:px-8 rounded-full text-sm font-medium tracking-[0.02em] whitespace-nowrap cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                      isDragging
-                        ? 'bg-[#F7F3EA] text-[#111114]'
-                        : 'nav-pill-solid'
-                    }`}
-                  >
-                    Choose a file from your device
-                  </button>
-
+                <div className="max-w-[48rem]">
                   <p
-                    className={`text-sm sm:text-xs tracking-[0.02em] sm:tracking-[0.03em] ${
-                      isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/70 dark:text-[#F7F3EA]/70'
+                    className={`meta-key ${
+                      isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/65 dark:text-[#F7F3EA]/70'
                     }`}
                   >
-                    Processed on this device · Files over {formatIndianNumber(MAX_ANALYSIS_ROWS)} rows are evenly sampled
+                    CSV · Excel (.xlsx) · JSON · XML · Up to {MAX_FILE_SIZE_MB} MB
                   </p>
+
+                  <h3
+                    className={`mt-4 sm:mt-6 font-serif-display text-2xl md:text-4xl xl:text-5xl leading-[1.12] sm:leading-[1.08] ${
+                      isDragging ? 'text-[#F7F3EA]' : 'text-[#111114] dark:text-[#F7F3EA]'
+                    }`}
+                  >
+                    {isDragging
+                      ? 'Release to analyse your file now.'
+                      : 'Drag and drop your file anywhere in this panel.'}
+                  </h3>
+
+                  <div className="mt-8 sm:mt-12 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-4 sm:gap-6">
+                    <button
+                      type="button"
+                      onClick={() => inputRef.current?.click()}
+                      className={`w-full sm:w-auto h-14 px-6 sm:px-8 rounded-full text-sm font-medium tracking-[0.02em] whitespace-nowrap cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                        isDragging
+                          ? 'bg-[#F7F3EA] text-[#111114]'
+                          : 'nav-pill-solid'
+                      }`}
+                    >
+                      Choose a file from your device
+                    </button>
+
+                    <p
+                      className={`text-sm sm:text-xs tracking-[0.02em] sm:tracking-[0.03em] ${
+                        isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/70 dark:text-[#F7F3EA]/70'
+                      }`}
+                    >
+                      Processed on this device · Files over {formatIndianNumber(MAX_ANALYSIS_ROWS)} rows are evenly sampled
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="mt-4 p-6 md:p-10 lg:p-12 xl:p-14 rounded-[24px] aurora-panel border border-[var(--line-hairline)]">
+                <div className="max-w-[58rem]">
+                  <p className="meta-key text-[#111114]/65 dark:text-[#F7F3EA]/70">
+                    Excel · Google Sheets · CSV · TSV · Semicolon · Pipe
+                  </p>
+                  <h3 className="mt-3 sm:mt-4 font-serif-display text-2xl md:text-4xl leading-[1.12] text-[#111114] dark:text-[#F7F3EA]">
+                    Paste a table directly from your spreadsheet.
+                  </h3>
+                  <label htmlFor="paste-data-textarea" className="sr-only">
+                    Paste a table copied from Excel, Google Sheets or any CSV text
+                  </label>
+                  <textarea
+                    id="paste-data-textarea"
+                    rows={9}
+                    value={pastedText}
+                    onChange={(e) => {
+                      setPastedText(e.target.value);
+                      if (pasteInlineError) setPasteInlineError(null);
+                      if (errorMessage) onClearError();
+                    }}
+                    placeholder="Paste a table copied from Excel, Google Sheets or any CSV text"
+                    className="mt-5 sm:mt-6 w-full rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5 text-sm text-[var(--band-fg)] placeholder:text-[var(--band-muted)] leading-relaxed tabular-nums resize-y focus:outline-none focus:ring-2 focus:ring-[var(--band-inv-bg)]/40"
+                  />
+
+                  <div className="mt-5 sm:mt-6 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!pastedText.trim()) {
+                            setPasteInlineError(
+                              'Paste a table copied from Excel, Google Sheets, or any CSV text — include a header row and at least two rows of data.'
+                            );
+                            return;
+                          }
+                          setPasteInlineError(null);
+                          onPasteData(pastedText);
+                        }}
+                        className="w-full sm:w-auto h-13 sm:h-14 px-7 rounded-full nav-pill-solid text-sm font-medium tracking-[0.02em] whitespace-nowrap cursor-pointer"
+                      >
+                        Analyse pasted data
+                      </button>
+                      {pastedText.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPastedText('');
+                            setPasteInlineError(null);
+                            onClearError();
+                          }}
+                          className="w-full sm:w-auto h-12 px-5 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] text-xs font-medium text-[var(--band-fg)] hover:opacity-85 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[#111114]/70 dark:text-[#F7F3EA]/70">
+                      First row is read as headers · Tab, comma, semicolon, and pipe separators detected automatically
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </ScrollReveal>
         </div>
       </section>

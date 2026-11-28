@@ -31,6 +31,8 @@ type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works'
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
 const LIVE_USER_STORAGE_KEY = 'autoanalyst-live-user';
 const PROCESSING_STAGE_COUNT = 6;
+const GUEST_SAMPLE_GATE_MESSAGE =
+  'You are exploring a sample. Sign in free to upload your own file and download reports — it takes 10 seconds.';
 
 const VALID_ROLES = new Set<UserProfile['role']>(['Student', 'Data Analyst', 'Business']);
 
@@ -209,23 +211,32 @@ export default function App() {
     }
   }, [theme]);
 
-  // Force-redirect guard: on any non-localhost hostname, never permit local-mode state or unauthenticated workspace access
+  const isLiveGuest = !isLocalMode && (!user || user.mode === 'local');
+  const isGuestSampleActive =
+    isLiveGuest && (dataset?.fileFormat === 'Sample' || report?.fileFormat === 'Sample');
+
+  // Force-redirect guard: on any non-localhost hostname, never permit local-mode state or unauthenticated own-file workspace access
+  // (Guest exploration of the 3 built-in Sample datasets is permitted; uploading own files & exports remain strictly gated.)
   useEffect(() => {
     if (!isLocalHostname()) {
       if (user?.mode === 'local') {
         setUser(null);
       }
+      const allowedGuestStep =
+        (step === 'processing' || step === 'dashboard') &&
+        (dataset?.fileFormat === 'Sample' || report?.fileFormat === 'Sample');
       if (
         (!user || user.mode === 'local') &&
         step !== 'signin' &&
         step !== 'how-it-works' &&
-        step !== 'privacy'
+        step !== 'privacy' &&
+        !allowedGuestStep
       ) {
         setStep('signin');
         setActiveNav('home');
       }
     }
-  }, [user, step]);
+  }, [user, step, dataset, report]);
 
   const toggleTheme = () => {
     const root = document.documentElement;
@@ -301,6 +312,21 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const promptGuestSignIn = (showSampleNotice: boolean) => {
+    clearProcessingTimer();
+    const changingStep = step !== 'signin';
+    setStep('signin');
+    setActiveNav('home');
+    setSignInNotice(null);
+    if (showSampleNotice) {
+      showGatedToast(GUEST_SAMPLE_GATE_MESSAGE);
+    } else {
+      clearGatedToast();
+    }
+    setSignInHighlightKey((k) => k + 1);
+    scrollToElement('section-signin', changingStep);
+  };
+
   const handleNavigate = (target: NavTarget, featureLabel?: string) => {
     clearProcessingTimer();
 
@@ -315,23 +341,39 @@ export default function App() {
       return;
     }
 
-    // Live mode before sign-in: Home (including Contact) is public; gated workspace links show clear notice, scroll to sign-in, and highlight it
-    if (!isLocalMode && (!user || user.mode === 'local')) {
+    // Live mode before sign-in: Home, Contact, Sample Data, and an active guest sample Dashboard are open;
+    // own-file Upload / Analyse remain gated with a clear notice & scroll to sign-in.
+    if (isLiveGuest) {
+      if (target === 'dashboard' && report?.fileFormat === 'Sample') {
+        clearGatedToast();
+        pendingScrollIdRef.current = null;
+        setSignInNotice(null);
+        setStep('dashboard');
+        setActiveNav('dashboard');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
       const changingStep = step !== 'signin';
       setStep('signin');
-      setActiveNav('home');
-      if (target === 'home' || target === 'contact') {
+      setActiveNav(target === 'samples' ? 'samples' : 'home');
+
+      if (target === 'home' || target === 'contact' || target === 'samples') {
         clearGatedToast();
         setSignInNotice(null);
         if (target === 'contact') {
           scrollToElement('section-contact', changingStep);
+        } else if (target === 'samples') {
+          scrollToElement('section-samples', changingStep);
         } else {
           pendingScrollIdRef.current = null;
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
       } else {
-        const label = getGatedFeatureName(target, featureLabel);
-        const message = `Please sign in to use ${label} — it is free and takes 10 seconds.`;
+        const isExploringSample = report?.fileFormat === 'Sample' || step === 'dashboard';
+        const message = isExploringSample
+          ? GUEST_SAMPLE_GATE_MESSAGE
+          : `Please sign in to use ${getGatedFeatureName(target, featureLabel)} — it is free and takes 10 seconds.`;
         setSignInNotice(null);
         showGatedToast(message);
         setSignInHighlightKey((k) => k + 1);
@@ -366,9 +408,9 @@ export default function App() {
   };
 
   const runAnalysisPipeline = async (parsed: ParsedDataset) => {
-    if (!isLocalMode && (!user || user.mode === 'local')) {
-      setStep('signin');
-      setActiveNav('home');
+    // On live site before sign-in, ONLY the 3 built-in Sample datasets may run; own files & pasted tables stay gated
+    if (isLiveGuest && parsed.fileFormat !== 'Sample') {
+      promptGuestSignIn(isGuestSampleActive);
       return;
     }
     clearProcessingTimer();
@@ -438,6 +480,10 @@ export default function App() {
   };
 
   const handleFileSelected = async (file: File) => {
+    if (isLiveGuest) {
+      promptGuestSignIn(isGuestSampleActive);
+      return;
+    }
     setUploadError(null);
     try {
       const { parseUploadedFile } = await import('./engine/parsers');
@@ -455,6 +501,27 @@ export default function App() {
           'We could not open this file — it may be corrupted, password-protected, or not a valid CSV, Excel (.xlsx), JSON, or XML file.';
       }
       setUploadError(message);
+    }
+  };
+
+  const handlePasteData = async (text: string) => {
+    if (isLiveGuest) {
+      promptGuestSignIn(isGuestSampleActive);
+      return;
+    }
+    setUploadError(null);
+    try {
+      const { parsePastedTableText } = await import('./engine/parsers');
+      const parsed = parsePastedTableText(text);
+      await runAnalysisPipeline(parsed);
+    } catch (err) {
+      if (err instanceof FriendlyFileError) {
+        setUploadError(err.message);
+      } else {
+        setUploadError(
+          'We could not read the pasted text. Copy a table with headers and at least two rows of data from Excel, Google Sheets, or CSV text.'
+        );
+      }
     }
   };
 
@@ -481,10 +548,10 @@ export default function App() {
   };
 
   const effectiveStep: AppStep =
-    !isLocalMode &&
-    (!user || user.mode === 'local') &&
+    isLiveGuest &&
     step !== 'how-it-works' &&
-    step !== 'privacy'
+    step !== 'privacy' &&
+    !((step === 'processing' || step === 'dashboard') && isGuestSampleActive)
       ? 'signin'
       : step;
 
@@ -559,6 +626,7 @@ export default function App() {
                   heroAnimateDelay={0.04}
                   highlightSignal={signInHighlightKey}
                   onOpenPrivacy={() => handleNavigate('privacy')}
+                  onSampleSelected={handleSampleSelected}
                   onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
                   onComplete={(profile) => {
                     saveLiveUser(profile);
@@ -567,8 +635,13 @@ export default function App() {
                     setSignInNotice(null);
                     setUploadError(null);
                     setSignInHighlightKey(0);
-                    setStep('upload');
-                    setActiveNav('home');
+                    if (report?.fileFormat === 'Sample') {
+                      setStep('dashboard');
+                      setActiveNav('dashboard');
+                    } else {
+                      setStep('upload');
+                      setActiveNav('home');
+                    }
                     window.scrollTo({ top: 0, behavior: 'auto' });
                   }}
                 />
@@ -577,6 +650,7 @@ export default function App() {
               {effectiveStep === 'upload' && (
                 <UploadScreen
                   onFileSelected={handleFileSelected}
+                  onPasteData={handlePasteData}
                   onSampleSelected={handleSampleSelected}
                   errorMessage={uploadError}
                   onClearError={() => setUploadError(null)}
@@ -620,7 +694,14 @@ export default function App() {
                     overrides={overrides}
                     onOverrideColumn={handleOverrideColumn}
                     onResetOverrides={handleResetOverrides}
+                    isGuestMode={isLiveGuest}
+                    onGuestSignIn={() => promptGuestSignIn(false)}
+                    onGuestExportAttempt={() => promptGuestSignIn(true)}
                     onAnalyseNewFile={() => {
+                      if (isLiveGuest) {
+                        promptGuestSignIn(true);
+                        return;
+                      }
                       setUploadError(null);
                       setStep('upload');
                       setActiveNav('analyse');

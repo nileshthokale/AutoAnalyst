@@ -99,6 +99,149 @@ function renderMiniSvgChartLight(chart: ChartSpec, maxWidth = 540): string {
     return `<svg viewBox="0 0 ${w} ${svgH}" width="100%" style="max-width:${maxWidth}px;height:auto;display:block;">${bars}</svg>`;
   }
 
+  if (chart.kind === 'box_plot' && chart.boxPlot) {
+    const bp = chart.boxPlot;
+    const bpH = 165;
+    const bpPadL = 24;
+    const bpPadR = 24;
+    const bpPlotW = w - bpPadL - bpPadR;
+    const minAll = Math.min(bp.min, bp.whiskerLow);
+    const maxAll = Math.max(bp.max, bp.whiskerHigh);
+    const nice = computeNiceTicks(minAll, maxAll, 4, minAll >= 0);
+    const lo = nice.min;
+    const hi = nice.max > lo ? nice.max : lo + 1;
+    const sx = (v: number) => bpPadL + ((v - lo) / (hi - lo)) * bpPlotW;
+    const cy = 72;
+    const boxH = 38;
+    const xWL = sx(bp.whiskerLow);
+    const xQ1 = sx(bp.q1);
+    const xMed = sx(bp.median);
+    const xQ3 = sx(bp.q3);
+    const xWH = sx(bp.whiskerHigh);
+    const axisY = 128;
+    const isCurr = chart.isCurrencyY ?? chart.isCurrencyX;
+
+    const ticks = nice.ticks
+      .map((tv) => {
+        const tx = sx(tv);
+        return (
+          `<line x1="${tx.toFixed(1)}" y1="20" x2="${tx.toFixed(1)}" y2="${axisY}" stroke="#E4E4E7" stroke-dasharray="2 4" />` +
+          `<text x="${tx.toFixed(1)}" y="${axisY + 16}" text-anchor="middle" font-size="9.5" fill="#595959">${escapeHtml(formatAxisCompact(tv, isCurr))}</text>`
+        );
+      })
+      .join('');
+    const dots = bp.outliers
+      .map((ov, idx) => {
+        const ox = sx(ov);
+        const jitter = ((idx % 5) - 2) * 3.5;
+        return `<circle cx="${ox.toFixed(1)}" cy="${(cy + jitter).toFixed(1)}" r="3.2" fill="#C26C95" fill-opacity="0.85" />`;
+      })
+      .join('');
+    const medStr = formatMeasure(bp.median, {
+      isCurrency: isCurr,
+      isPercentage: chart.isPercentageY,
+      compact: true,
+    });
+    return `<svg viewBox="0 0 ${w} ${bpH}" width="100%" style="max-width:${maxWidth}px;height:auto;display:block;">
+      ${ticks}
+      <line x1="${bpPadL}" y1="${axisY}" x2="${w - bpPadR}" y2="${axisY}" stroke="#D4D4D8" />
+      <line x1="${xWL.toFixed(1)}" y1="${cy}" x2="${xWH.toFixed(1)}" y2="${cy}" stroke="#2D8CA0" stroke-width="2" />
+      <line x1="${xWL.toFixed(1)}" y1="${cy - 12}" x2="${xWL.toFixed(1)}" y2="${cy + 12}" stroke="#2D8CA0" stroke-width="2" />
+      <line x1="${xWH.toFixed(1)}" y1="${cy - 12}" x2="${xWH.toFixed(1)}" y2="${cy + 12}" stroke="#2D8CA0" stroke-width="2" />
+      <rect x="${xQ1.toFixed(1)}" y="${cy - boxH / 2}" width="${Math.max(4, xQ3 - xQ1).toFixed(1)}" height="${boxH}" rx="4" fill="rgba(45,140,160,0.22)" stroke="#2D8CA0" stroke-width="2" />
+      <line x1="${xMed.toFixed(1)}" y1="${cy - boxH / 2}" x2="${xMed.toFixed(1)}" y2="${cy + boxH / 2}" stroke="#111111" stroke-width="2.5" />
+      ${dots}
+      <text x="${xMed.toFixed(1)}" y="${cy - boxH / 2 - 8}" text-anchor="middle" font-size="10" font-weight="600" fill="#111111">Median ${escapeHtml(medStr)}</text>
+    </svg>`;
+  }
+
+  if (chart.kind === 'correlation_heatmap' && chart.heatmap) {
+    const hm = chart.heatmap;
+    const n = hm.labels.length;
+    const labelW = 104;
+    const topH = 34;
+    const gap = 3;
+    const cell = Math.min(54, Math.floor((w - labelW - 12 - gap * (n - 1)) / n));
+    const gridW = n * cell + (n - 1) * gap;
+    const svgH = topH + gridW + 14;
+
+    const colHeaders = hm.shortLabels
+      .map((lbl, j) => {
+        const cx = labelW + j * (cell + gap) + cell / 2;
+        return `<text x="${cx.toFixed(1)}" y="${topH - 8}" text-anchor="middle" font-size="9.5" fill="#595959">${escapeHtml(lbl)}</text>`;
+      })
+      .join('');
+
+    const cellsSvg = hm.matrix
+      .map((row, i) => {
+        const cy = topH + i * (cell + gap);
+        const rLabel = `<text x="${labelW - 8}" y="${(cy + cell / 2 + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#525252">${escapeHtml(hm.shortLabels[i])}</text>`;
+        const cols = row
+          .map((val, j) => {
+            const cx = labelW + j * (cell + gap);
+            const isDiag = i === j;
+            const absR = Math.abs(val);
+            const alpha = isDiag ? 1 : 0.12 + absR * 0.72;
+            const fill = isDiag
+              ? '#EAEAEF'
+              : val >= 0
+                ? `rgba(45,140,160,${alpha.toFixed(2)})`
+                : `rgba(194,108,149,${alpha.toFixed(2)})`;
+            const fg = isDiag ? '#71717A' : absR >= 0.56 ? '#FFFFFF' : '#111114';
+            const txt = isDiag ? '1.00' : `${val > 0 ? '+' : ''}${val.toFixed(2)}`;
+            return (
+              `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cell}" height="${cell}" rx="4" fill="${fill}" />` +
+              `<text x="${(cx + cell / 2).toFixed(1)}" y="${(cy + cell / 2 + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${fg}">${txt}</text>`
+            );
+          })
+          .join('');
+        return rLabel + cols;
+      })
+      .join('');
+
+    return `<svg viewBox="0 0 ${w} ${svgH}" width="100%" style="max-width:${maxWidth}px;height:auto;display:block;">${colHeaders}${cellsSvg}</svg>`;
+  }
+
+  if (chart.kind === 'donut' && chart.data.length > 0) {
+    const donutH = 196;
+    const total = chart.donutTotal ?? chart.data.reduce((s, d) => s + d.value, 0);
+    const cx = 104;
+    const cy = 98;
+    const r = 68;
+    const sw = 22;
+    const circ = 2 * Math.PI * r;
+    const colors = ['#2D8CA0', '#7E72B8', '#C26C95', '#C59B42', '#4F9E84', '#6E7F91'];
+    let offset = 0;
+    const arcs = chart.data
+      .map((d, idx) => {
+        const frac = total > 0 ? d.value / total : 0;
+        const dash = frac * circ;
+        const gap = Math.max(0, circ - dash);
+        const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${colors[idx % colors.length]}" stroke-width="${sw}" stroke-dasharray="${dash.toFixed(2)} ${gap.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" />`;
+        offset += dash;
+        return seg;
+      })
+      .join('');
+    const legendStartY = Math.max(18, (donutH - chart.data.length * 26) / 2);
+    const legend = chart.data
+      .map((d, idx) => {
+        const ly = legendStartY + idx * 26;
+        const pct = total > 0 ? ((d.value / total) * 100).toFixed(1) : '0.0';
+        return (
+          `<rect x="218" y="${ly}" width="10" height="10" rx="2" fill="${colors[idx % colors.length]}" />` +
+          `<text x="234" y="${ly + 9}" font-size="11" fill="#111111">${escapeHtml(d.label.slice(0, 22))}</text>` +
+          `<text x="${w - 10}" y="${ly + 9}" text-anchor="end" font-size="11" fill="#525252">${pct}% (${escapeHtml(formatIndianNumber(d.value))})</text>`
+        );
+      })
+      .join('');
+    return `<svg viewBox="0 0 ${w} ${donutH}" width="100%" style="max-width:${maxWidth}px;height:auto;display:block;">
+      ${arcs}
+      <text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="18" font-weight="600" fill="#111111">${escapeHtml(formatIndianNumber(total))}</text>
+      <text x="${cx}" y="${cy + 18}" text-anchor="middle" font-size="9.5" fill="#666666">${escapeHtml(chart.entityNoun ?? 'total')}</text>
+      ${legend}
+    </svg>`;
+  }
+
   if (chart.kind === 'scatter') {
     const xs = chart.data.map((d) => d.x ?? 0);
     const ys = chart.data.map((d) => d.y ?? 0);
@@ -270,7 +413,7 @@ export function buildPrintableHtmlReport(
           <div class="chart-title">${escapeHtml(ch.title)}</div>
           <div class="chart-sub">${escapeHtml(ch.subtitle)}</div>
           ${renderMiniSvgChartLight(ch, isVisual || isPresent ? 760 : 540)}
-          ${isVisual || isPresent ? `<div class="takeaway">${escapeHtml(buildChartTakeaway(ch))}</div>` : ''}
+          <div class="takeaway">${escapeHtml(buildChartTakeaway(ch))}</div>
           <div class="meta">${escapeHtml(ch.basis)}</div>
         </div>`
       )

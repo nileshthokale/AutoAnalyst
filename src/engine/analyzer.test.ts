@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsvText, parseJsonText, parseXmlText, FriendlyFileError } from './parsers';
+import {
+  parseCsvText,
+  parseJsonText,
+  parsePastedTableText,
+  parseXmlText,
+  FriendlyFileError,
+} from './parsers';
 import { buildBankingSample, buildEcommerceSample, buildFoodDeliverySample } from './samples';
 import { runAutoAnalysis } from './analyzer';
 import {
@@ -11,7 +17,8 @@ import {
   formatIndianNumber,
 } from './formatters';
 import { buildCleanedCsv, buildCleanedExcelBuffer, buildPrintableHtmlReport } from './exporter';
-import { DEFAULT_SECTION_VISIBILITY } from './dashboardPrefs';
+import { buildChartTakeaway, DEFAULT_SECTION_VISIBILITY } from './dashboardPrefs';
+import { slugifyChartTitle } from './chartPngExporter';
 import { detectLocalMode } from './mode';
 
 test('Indian number and currency formatting works accurately', () => {
@@ -667,6 +674,83 @@ test('HTML report export follows selected Dashboard style and strictly omits hid
   assert.ok(analystFilteredHtml.includes('Key Insights'));
   assert.ok(analystFilteredHtml.includes('Column Explorer'));
   assert.ok(analystFilteredHtml.includes('Data Health Score'));
+});
+
+test('Paste Data auto-detects tab, comma, semicolon, pipe separators, labels pasted-data, and rejects malformed text safely', () => {
+  const tsv = [
+    'order_id\tcity\tcategory\tamount_inr',
+    'ORD-1\tMumbai\tElectronics\t₹4,500',
+    'ORD-2\tDelhi\tFashion\t₹1,800',
+    'ORD-3\tPune\tElectronics\t₹6,200',
+  ].join('\n');
+  const parsedTsv = parsePastedTableText(tsv);
+  assert.equal(parsedTsv.fileName, 'pasted-data');
+  assert.deepEqual(parsedTsv.columns, ['order_id', 'city', 'category', 'amount_inr']);
+  assert.equal(parsedTsv.rows.length, 3);
+
+  const report = runAutoAnalysis(parsedTsv);
+  assert.equal(report.fileName, 'pasted-data');
+  assert.equal(report.rowCountClean, 3);
+
+  const semicolonText = 'city;orders;revenue\nMumbai;12;45000\nPune;8;28000';
+  const parsedSemi = parsePastedTableText(semicolonText);
+  assert.equal(parsedSemi.fileName, 'pasted-data');
+  assert.equal(parsedSemi.columns.length, 3);
+
+  const pipeText = 'city|orders|revenue\nMumbai|12|45000\nPune|8|28000';
+  const parsedPipe = parsePastedTableText(pipeText);
+  assert.equal(parsedPipe.columns.length, 3);
+
+  assert.throws(() => parsePastedTableText('   '), FriendlyFileError);
+  assert.throws(() => parsePastedTableText('only_one_row_no_data'), FriendlyFileError);
+  assert.throws(() => parsePastedTableText('singlecol\nval1\nval2'), FriendlyFileError);
+  assert.throws(() => parsePastedTableText('a,b\n1,2'), FriendlyFileError);
+});
+
+test('New chart types: E-Commerce includes box_plot + donut, Banking includes correlation_heatmap, HTML export renders all SVGs, and PNG filenames slugify cleanly', () => {
+  const ecomReport = runAutoAnalysis(buildEcommerceSample());
+  const boxPlot = ecomReport.charts.find((c) => c.kind === 'box_plot');
+  const donut = ecomReport.charts.find((c) => c.kind === 'donut');
+
+  assert.ok(boxPlot && boxPlot.boxPlot, 'Expected box_plot on E-Commerce sample');
+  assert.ok(boxPlot.boxPlot.outlierCount > 0, 'Expected flagged outliers in E-Commerce box plot');
+  const bpTakeaway = buildChartTakeaway(boxPlot);
+  assert.ok(bpTakeaway.toLowerCase().includes('median'), `Expected median in box plot takeaway: ${bpTakeaway}`);
+  assert.ok(bpTakeaway.toLowerCase().includes('outlier'), `Expected outlier count in box plot takeaway: ${bpTakeaway}`);
+
+  assert.ok(donut && donut.donutTotal && donut.donutTotal > 0, 'Expected donut chart on E-Commerce sample');
+  assert.ok(donut.data.length >= 2 && donut.data.length <= 6);
+  const donutTakeaway = buildChartTakeaway(donut);
+  assert.ok(donutTakeaway.includes('%'), `Expected percentage in donut takeaway: ${donutTakeaway}`);
+
+  const bankReport = runAutoAnalysis(buildBankingSample());
+  const heatmap = bankReport.charts.find((c) => c.kind === 'correlation_heatmap');
+  assert.ok(heatmap && heatmap.heatmap, 'Expected correlation_heatmap on Banking sample');
+  assert.ok(heatmap.heatmap.labels.length >= 3);
+  assert.equal(heatmap.heatmap.matrix[0][0], 1);
+  assert.ok(heatmap.heatmap.strongestPair, 'Expected strongestPair on Banking correlation heatmap');
+  const hmTakeaway = buildChartTakeaway(heatmap);
+  assert.ok(hmTakeaway.includes('r ='), `Expected r value in heatmap takeaway: ${hmTakeaway}`);
+
+  // HTML export renders inline SVGs for box_plot, donut, and correlation_heatmap
+  const ecomHtml = buildPrintableHtmlReport(ecomReport, {
+    style: 'analyst',
+    sections: { ...DEFAULT_SECTION_VISIBILITY },
+  });
+  assert.ok(ecomHtml.includes(boxPlot.title.replace(/&/g, '&amp;')));
+  assert.ok(ecomHtml.includes(donut.title.replace(/&/g, '&amp;')));
+  assert.ok(ecomHtml.includes('Median '));
+
+  const bankHtml = buildPrintableHtmlReport(bankReport, {
+    style: 'analyst',
+    sections: { ...DEFAULT_SECTION_VISIBILITY },
+  });
+  assert.ok(bankHtml.includes(heatmap.title));
+  assert.ok(bankHtml.includes('1.00'));
+
+  // PNG filename slugification
+  assert.equal(slugifyChartTitle('Revenue Over Time'), 'revenue-over-time.png');
+  assert.equal(slugifyChartTitle('Spread & Outliers of Price'), 'spread-outliers-of-price.png');
 });
 
 

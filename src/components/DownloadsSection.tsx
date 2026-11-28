@@ -9,6 +9,7 @@ interface DownloadsSectionProps {
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
   dashboardPrefs?: DashboardPreferences;
+  onRequireSignIn?: () => void;
 }
 
 type DownloadAction = 'csv' | 'html' | 'pdf' | 'zip' | 'powerbi';
@@ -18,6 +19,7 @@ export function DownloadsSection({
   bandClass = 'band-primary',
   sectionNumber = '07',
   dashboardPrefs,
+  onRequireSignIn,
 }: DownloadsSectionProps) {
   const [isZipping, setIsZipping] = useState(false);
   const [completedAction, setCompletedAction] = useState<DownloadAction | null>(null);
@@ -47,7 +49,12 @@ export function DownloadsSection({
     }, 5000);
   };
 
-  const handlePowerBi = async () => {
+  const handlePowerBi = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (onRequireSignIn) {
+      e.preventDefault();
+      onRequireSignIn();
+      return;
+    }
     const { downloadCleanedExcel } = await import('../engine/excelExporter');
     const filename = downloadCleanedExcel(report);
     showFeedback(
@@ -58,12 +65,20 @@ export function DownloadsSection({
   };
 
   const handleCsv = async () => {
+    if (onRequireSignIn) {
+      onRequireSignIn();
+      return;
+    }
     const { downloadCleanedCsv } = await import('../engine/htmlExporter');
     const filename = downloadCleanedCsv(report);
     showFeedback('csv', 'Cleaned CSV download started', filename);
   };
 
   const handleHtml = async () => {
+    if (onRequireSignIn) {
+      onRequireSignIn();
+      return;
+    }
     const { downloadHtmlReport } = await import('../engine/htmlExporter');
     const filename = downloadHtmlReport(report, dashboardPrefs);
     const styleName = dashboardPrefs
@@ -73,11 +88,19 @@ export function DownloadsSection({
   };
 
   const handlePrint = () => {
+    if (onRequireSignIn) {
+      onRequireSignIn();
+      return;
+    }
     showFeedback('pdf', 'Print dialog opened', 'Choose "Save as PDF" to save this dashboard view.');
     window.print();
   };
 
   const handleBundle = async () => {
+    if (onRequireSignIn) {
+      onRequireSignIn();
+      return;
+    }
     setIsZipping(true);
     try {
       const { downloadAllBundle } = await import('../engine/zipExporter');

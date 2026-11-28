@@ -36,6 +36,9 @@ interface ReportViewProps {
   onOverrideColumn: (colName: string, newType: ColumnType | 'SKIP') => void;
   onResetOverrides: () => void;
   onAnalyseNewFile: () => void;
+  isGuestMode?: boolean;
+  onGuestSignIn?: () => void;
+  onGuestExportAttempt?: () => void;
 }
 
 export function ReportView({
@@ -44,6 +47,9 @@ export function ReportView({
   onOverrideColumn,
   onResetOverrides,
   onAnalyseNewFile,
+  isGuestMode = false,
+  onGuestSignIn,
+  onGuestExportAttempt,
 }: ReportViewProps) {
   const [prefs, setPrefs] = useState<DashboardPreferences>(() => loadDashboardPreferences());
   const lastNonPresentStyleRef = useRef<DashboardStyle>(
@@ -145,6 +151,8 @@ export function ReportView({
     { href: '#section-downloads', label: '07 Exports' },
   ].filter((p): p is { href: string; label: string } => p !== null);
 
+  const guestGate = isGuestMode ? onGuestExportAttempt : undefined;
+
   // Full-screen dark presentation mode
   if (style === 'present') {
     return (
@@ -156,6 +164,7 @@ export function ReportView({
           onToggleSection={handleToggleSection}
           onResetSections={handleResetSections}
           onExitPresent={handleExitPresent}
+          onRequireSignIn={guestGate}
         />
       </main>
     );
@@ -166,6 +175,26 @@ export function ReportView({
       {/* Shared Dashboard Header + Style Switcher + Customise Panel */}
       <section className="band-primary pt-24 md:pt-32 xl:pt-36 pb-8 md:pb-10">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          {/* Slim Guest Sample-Mode Banner (Live site guests only) */}
+          {isGuestMode && (
+            <div
+              role="status"
+              data-testid="guest-sample-banner"
+              className="no-print mb-6 rounded-[14px] sm:rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-xs sm:text-sm text-[var(--band-fg)]">
+                Sample mode — sign in to analyse your own data
+              </p>
+              <button
+                type="button"
+                onClick={onGuestSignIn}
+                className="h-9 px-4 rounded-full btn-invert-solid text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Sign in
+              </button>
+            </div>
+          )}
+
           {/* Top header & action pills */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 sm:gap-8">
             <div className="min-w-0 max-w-[50rem]">
@@ -195,7 +224,7 @@ export function ReportView({
               </a>
               <button
                 type="button"
-                onClick={onAnalyseNewFile}
+                onClick={isGuestMode && onGuestExportAttempt ? onGuestExportAttempt : onAnalyseNewFile}
                 className="w-full sm:w-auto h-12 px-6 rounded-full btn-invert-subtle text-sm sm:text-xs tracking-[0.03em] inline-flex items-center justify-center whitespace-nowrap cursor-pointer"
               >
                 Analyse another file
@@ -407,6 +436,7 @@ export function ReportView({
                   chartsOverride={executiveCharts}
                   title="Key Visuals"
                   subtitle="The two highest-priority charts chosen for quick decision-making."
+                  onRequireSignIn={guestGate}
                 />
               )}
 
@@ -415,6 +445,7 @@ export function ReportView({
                 bandClass="band-primary"
                 sectionNumber="05"
                 dashboardPrefs={prefs}
+                onRequireSignIn={guestGate}
               />
             </div>
           )}
@@ -613,7 +644,12 @@ export function ReportView({
               )}
 
               {sections.charts && (
-                <InteractiveChartsSection report={report} bandClass="band-primary" sectionNumber="04" />
+                <InteractiveChartsSection
+                  report={report}
+                  bandClass="band-primary"
+                  sectionNumber="04"
+                  onRequireSignIn={guestGate}
+                />
               )}
 
               {sections.health && (
@@ -638,6 +674,7 @@ export function ReportView({
                 bandClass="band-primary"
                 sectionNumber="07"
                 dashboardPrefs={prefs}
+                onRequireSignIn={guestGate}
               />
             </div>
           )}
@@ -650,6 +687,7 @@ export function ReportView({
               overrides={overrides}
               onOverrideColumn={onOverrideColumn}
               onResetOverrides={onResetOverrides}
+              onRequireSignIn={guestGate}
             />
           )}
 
@@ -661,6 +699,7 @@ export function ReportView({
               overrides={overrides}
               onOverrideColumn={onOverrideColumn}
               onResetOverrides={onResetOverrides}
+              onRequireSignIn={guestGate}
             />
           )}
         </motion.div>

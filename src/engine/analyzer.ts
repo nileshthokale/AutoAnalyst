@@ -1540,87 +1540,319 @@ function buildCharts(
     }
   }
 
-  // 4. Scatter Plot for strongest pair of numeric columns (or Continuous + numeric Ordinal rating)
-  const scatterCols = activeCols.filter(
+  // 4. Correlation Heatmap (when >= 3 numeric columns) OR Scatter Plot (when 2 numeric columns)
+  const numericColsAll = activeCols.filter(
     (c) =>
-      (c.type === 'Continuous' || (c.type === 'Ordinal' && c.mean !== undefined)) &&
+      (c.type === 'Continuous' ||
+        (c.type === 'Ordinal' && c.mean !== undefined) ||
+        (c.type === 'Discrete' && !c.isYearOrCode && c.uniqueCount >= 3)) &&
       c.stdDev !== undefined &&
       c.stdDev > 0
   );
-  let bestPair: { a: ColumnProfile; b: ColumnProfile; r: number; pts: ChartDataPoint[] } | null = null;
 
-  for (let i = 0; i < scatterCols.length; i++) {
-    for (let j = i + 1; j < scatterCols.length; j++) {
-      const a = scatterCols[i];
-      const b = scatterCols[j];
-      if (a.type === 'Ordinal' && b.type === 'Ordinal') continue;
-      const xs: number[] = [];
-      const ys: number[] = [];
-      const pts: ChartDataPoint[] = [];
+  // Prioritize Continuous currency -> Continuous -> numeric Ordinal -> Discrete, capped at 6 columns for legibility
+  const numericColsPrioritized = [...numericColsAll]
+    .sort((a, b) => {
+      const score = (c: ColumnProfile) =>
+        (c.type === 'Continuous' ? 30 : c.type === 'Ordinal' ? 15 : 10) +
+        (c.isCurrency ? 12 : 0) +
+        (c.name === primaryMeasure?.name ? 20 : 0);
+      return score(b) - score(a);
+    })
+    .slice(0, 6);
 
-      for (const r of rows) {
-        const vx = getRowNumber(r, a.name);
-        const vy = getRowNumber(r, b.name);
-        if (vx === null || vy === null) continue;
-        xs.push(vx);
-        ys.push(vy);
-        pts.push({
-          label: `${a.label}: ${formatMeasure(vx, { isCurrency: a.isCurrency })}`,
-          value: vy,
-          x: vx,
-          y: vy,
-          meta: `${b.label}: ${formatMeasure(vy, { isCurrency: b.isCurrency })}`,
+  if (numericColsPrioritized.length >= 3) {
+    const n = numericColsPrioritized.length;
+    const matrix: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    let strongestPair: { labelA: string; labelB: string; r: number } | undefined;
+    const pairPoints: ChartDataPoint[] = [];
+
+    for (let i = 0; i < n; i++) {
+      matrix[i][i] = 1;
+      for (let j = i + 1; j < n; j++) {
+        const a = numericColsPrioritized[i];
+        const b = numericColsPrioritized[j];
+        const xs: number[] = [];
+        const ys: number[] = [];
+        for (const r of rows) {
+          const vx = getRowNumber(r, a.name);
+          const vy = getRowNumber(r, b.name);
+          if (vx === null || vy === null) continue;
+          xs.push(vx);
+          ys.push(vy);
+        }
+        const rawR = pearsonR(xs, ys);
+        const rRounded = rawR !== null && Number.isFinite(rawR) ? Math.round(rawR * 100) / 100 : 0;
+        matrix[i][j] = rRounded;
+        matrix[j][i] = rRounded;
+
+        if (!strongestPair || Math.abs(rRounded) > Math.abs(strongestPair.r)) {
+          strongestPair = { labelA: a.label, labelB: b.label, r: rRounded };
+        }
+        pairPoints.push({
+          label: `${a.label} ↔ ${b.label}`,
+          value: rRounded,
+          meta:
+            Math.abs(rRounded) >= 0.7
+              ? 'Very strong'
+              : Math.abs(rRounded) >= 0.45
+                ? 'Strong'
+                : Math.abs(rRounded) >= 0.25
+                  ? 'Moderate'
+                  : 'Weak',
         });
       }
-      const rVal = pearsonR(xs, ys);
-      if (rVal !== null && (!bestPair || Math.abs(rVal) > Math.abs(bestPair.r))) {
-        // Put Continuous on X, Ordinal (like Rating) on Y when paired
-        const swap = a.type === 'Ordinal' && b.type === 'Continuous';
-        bestPair = swap
-          ? {
-              a: b,
-              b: a,
-              r: rVal,
-              pts: pts.map((p) => ({
-                label: `${b.label}: ${formatMeasure(p.y!, { isCurrency: b.isCurrency })}`,
-                value: p.x!,
-                x: p.y!,
-                y: p.x!,
-                meta: `${a.label}: ${formatMeasure(p.x!, { isCurrency: a.isCurrency })}`,
-              })),
-            }
-          : { a, b, r: rVal, pts };
+    }
+
+    pairPoints.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+
+    const compactAxisLabel = (label: string): string => {
+      const cleaned = label
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/\bTransaction\b/gi, 'Txn')
+        .replace(/\bDelivery\b/gi, 'Delivery')
+        .replace(/\bMinutes\b/gi, 'Min')
+        .replace(/\bQuantity\b/gi, 'Qty')
+        .replace(/\bPercentage\b/gi, '%')
+        .replace(/\bDiscount\b/gi, 'Disc')
+        .replace(/\bAmount\b/gi, 'Amt')
+        .trim();
+      if (cleaned.length <= 13) return cleaned;
+      return `${cleaned.slice(0, 12).trimEnd()}…`;
+    };
+
+    charts.push({
+      id: `chart-heatmap-${numericColsPrioritized.map((c) => c.name).slice(0, 3).join('-')}`,
+      kind: 'correlation_heatmap',
+      title: 'Numeric Correlation Heatmap',
+      subtitle: `Pairwise movement across ${n} numeric columns (−1.00 opposite to +1.00 together)`,
+      xLabel: 'Numeric columns',
+      yLabel: 'Correlation (r)',
+      data: pairPoints.slice(0, 8),
+      heatmap: {
+        labels: numericColsPrioritized.map((c) => c.label),
+        shortLabels: numericColsPrioritized.map((c) => compactAxisLabel(c.label)),
+        matrix,
+        strongestPair,
+      },
+      basis: `Calculated across ${formatIndianNumber(rows.length)} clean ${entityNoun}`,
+    });
+  } else {
+    // Scatter Plot for strongest pair when only 2 numeric columns exist
+    const scatterCols = activeCols.filter(
+      (c) =>
+        (c.type === 'Continuous' || (c.type === 'Ordinal' && c.mean !== undefined)) &&
+        c.stdDev !== undefined &&
+        c.stdDev > 0
+    );
+    let bestPair: { a: ColumnProfile; b: ColumnProfile; r: number; pts: ChartDataPoint[] } | null = null;
+
+    for (let i = 0; i < scatterCols.length; i++) {
+      for (let j = i + 1; j < scatterCols.length; j++) {
+        const a = scatterCols[i];
+        const b = scatterCols[j];
+        if (a.type === 'Ordinal' && b.type === 'Ordinal') continue;
+        const xs: number[] = [];
+        const ys: number[] = [];
+        const pts: ChartDataPoint[] = [];
+
+        for (const r of rows) {
+          const vx = getRowNumber(r, a.name);
+          const vy = getRowNumber(r, b.name);
+          if (vx === null || vy === null) continue;
+          xs.push(vx);
+          ys.push(vy);
+          pts.push({
+            label: `${a.label}: ${formatMeasure(vx, { isCurrency: a.isCurrency })}`,
+            value: vy,
+            x: vx,
+            y: vy,
+            meta: `${b.label}: ${formatMeasure(vy, { isCurrency: b.isCurrency })}`,
+          });
+        }
+        const rVal = pearsonR(xs, ys);
+        if (rVal !== null && (!bestPair || Math.abs(rVal) > Math.abs(bestPair.r))) {
+          const swap = a.type === 'Ordinal' && b.type === 'Continuous';
+          bestPair = swap
+            ? {
+                a: b,
+                b: a,
+                r: rVal,
+                pts: pts.map((p) => ({
+                  label: `${b.label}: ${formatMeasure(p.y!, { isCurrency: b.isCurrency })}`,
+                  value: p.x!,
+                  x: p.y!,
+                  y: p.x!,
+                  meta: `${a.label}: ${formatMeasure(p.x!, { isCurrency: a.isCurrency })}`,
+                })),
+              }
+            : { a, b, r: rVal, pts };
+        }
       }
+    }
+
+    if (bestPair && bestPair.pts.length >= 10) {
+      const step = Math.max(1, Math.floor(bestPair.pts.length / 140));
+      const sampled = bestPair.pts.filter((_, idx) => idx % step === 0);
+      const directionNote =
+        bestPair.r > 0.35
+          ? `Higher ${bestPair.a.label.toLowerCase()} tends to come with higher ${bestPair.b.label.toLowerCase()}`
+          : bestPair.r < -0.35
+            ? `Higher ${bestPair.a.label.toLowerCase()} tends to pull ${bestPair.b.label.toLowerCase()} down`
+            : `Comparing ${bestPair.a.label.toLowerCase()} against ${bestPair.b.label.toLowerCase()}`;
+
+      charts.push({
+        id: `chart-scatter-${bestPair.a.name}-${bestPair.b.name}`,
+        kind: 'scatter',
+        title: `${bestPair.a.label} vs ${bestPair.b.label}`,
+        subtitle: directionNote,
+        xLabel: bestPair.a.label,
+        yLabel: bestPair.b.label,
+        isCurrencyX: bestPair.a.isCurrency,
+        isCurrencyY: bestPair.b.isCurrency,
+        data: sampled,
+        trendSlope: bestPair.r,
+        basis: `Showing ${formatIndianNumber(sampled.length)} paired data points`,
+      });
     }
   }
 
-  if (bestPair && bestPair.pts.length >= 10) {
-    // Subsample evenly if > 160 points so SVG stays crisp and fast
-    const step = Math.max(1, Math.floor(bestPair.pts.length / 140));
-    const sampled = bestPair.pts.filter((_, idx) => idx % step === 0);
-    const directionNote =
-      bestPair.r > 0.35
-        ? `Higher ${bestPair.a.label.toLowerCase()} tends to come with higher ${bestPair.b.label.toLowerCase()}`
-        : bestPair.r < -0.35
-          ? `Higher ${bestPair.a.label.toLowerCase()} tends to pull ${bestPair.b.label.toLowerCase()} down`
-          : `Comparing ${bestPair.a.label.toLowerCase()} against ${bestPair.b.label.toLowerCase()}`;
+  // Helper: linear-interpolated quantile on a pre-sorted ascending array
+  const quantile = (sorted: number[], p: number): number => {
+    if (sorted.length === 0) return 0;
+    const pos = (sorted.length - 1) * p;
+    const base = Math.floor(pos);
+    const rest = pos - base;
+    return sorted[base + 1] !== undefined
+      ? sorted[base] + rest * (sorted[base + 1] - sorted[base])
+      : sorted[base];
+  };
 
-    charts.push({
-      id: `chart-scatter-${bestPair.a.name}-${bestPair.b.name}`,
-      kind: 'scatter',
-      title: `${bestPair.a.label} vs ${bestPair.b.label}`,
-      subtitle: directionNote,
-      xLabel: bestPair.a.label,
-      yLabel: bestPair.b.label,
-      isCurrencyX: bestPair.a.isCurrency,
-      isCurrencyY: bestPair.b.isCurrency,
-      data: sampled,
-      trendSlope: bestPair.r,
-      basis: `Showing ${formatIndianNumber(sampled.length)} paired data points`,
+  // Helper: build a Box Plot chart for any continuous column
+  const createBoxPlotChart = (col: ColumnProfile, rawVals: number[]): ChartSpec => {
+    const q1 = quantile(rawVals, 0.25);
+    const med = quantile(rawVals, 0.5);
+    const q3 = quantile(rawVals, 0.75);
+    const iqr = Math.max(0, q3 - q1);
+    const lowFence = q1 - 1.5 * iqr;
+    const highFence = q3 + 1.5 * iqr;
+    const inFence = rawVals.filter((v) => v >= lowFence && v <= highFence);
+    const whiskerLow = inFence.length > 0 ? inFence[0] : rawVals[0];
+    const whiskerHigh = inFence.length > 0 ? inFence[inFence.length - 1] : rawVals[rawVals.length - 1];
+    const allOutliers = rawVals.filter((v) => v < lowFence || v > highFence);
+    const maxDots = 72;
+    let plottedOutliers = allOutliers;
+    if (allOutliers.length > maxDots) {
+      plottedOutliers = [];
+      const lastIdx = allOutliers.length - 1;
+      for (let i = 0; i < maxDots; i++) {
+        plottedOutliers.push(allOutliers[Math.round((i * lastIdx) / (maxDots - 1))]);
+      }
+    }
+
+    const fmtVal = (v: number) =>
+      formatMeasure(v, { isCurrency: col.isCurrency, isPercentage: col.isPercentage, compact: false });
+
+    return {
+      id: `chart-boxplot-${col.name}`,
+      kind: 'box_plot',
+      title: `Spread & Outliers of ${col.label}`,
+      subtitle: `Quartiles, typical whisker range, and ${formatIndianNumber(allOutliers.length)} flagged ${allOutliers.length === 1 ? 'outlier' : 'outliers'}`,
+      xLabel: col.label,
+      yLabel: col.label,
+      isCurrencyX: col.isCurrency,
+      isCurrencyY: col.isCurrency,
+      isPercentageY: col.isPercentage,
+      data: [
+        { label: 'Min whisker', value: whiskerLow, meta: `Lowest typical ${col.label.toLowerCase()}` },
+        { label: 'Q1 (25%)', value: q1, meta: `25% of ${entityNoun} fall below ${fmtVal(q1)}` },
+        { label: 'Median (50%)', value: med, meta: `Middle value across ${formatIndianNumber(rawVals.length)} ${entityNoun}` },
+        { label: 'Q3 (75%)', value: q3, meta: `75% of ${entityNoun} fall below ${fmtVal(q3)}` },
+        { label: 'Max whisker', value: whiskerHigh, meta: `Upper typical fence (${fmtVal(whiskerHigh)})` },
+        ...(allOutliers.length > 0
+          ? [{ label: 'Peak outlier', value: rawVals[rawVals.length - 1], meta: `${formatIndianNumber(allOutliers.length)} total outliers` }]
+          : []),
+      ],
+      boxPlot: {
+        min: rawVals[0],
+        whiskerLow,
+        q1,
+        median: med,
+        q3,
+        whiskerHigh,
+        max: rawVals[rawVals.length - 1],
+        iqr,
+        outliers: plottedOutliers,
+        outlierCount: allOutliers.length,
+        count: rawVals.length,
+      },
+      basis: basisLine,
+      entityNoun,
+    };
+  };
+
+  // Helper: build a clean 4–6 bin Histogram for a continuous column
+  const createHistogramChart = (col: ColumnProfile, rawVals: number[]): ChartSpec => {
+    const p98 = rawVals[Math.min(rawVals.length - 1, Math.floor(rawVals.length * 0.98))];
+    const minV = rawVals[0];
+    const maxAll = rawVals[rawVals.length - 1];
+    const span = Math.max(p98 - minV, 1);
+    const binWidth = computeNiceStep(span / 6);
+    const startEdge = Math.max(0, Math.floor(minV / binWidth) * binWidth);
+    const binCount = Math.max(4, Math.min(6, Math.ceil((p98 - startEdge) / binWidth)));
+    const hasOverflow = maxAll > startEdge + binCount * binWidth;
+
+    const bins: ChartDataPoint[] = Array.from({ length: binCount }, (_, idx) => {
+      const start = startEdge + idx * binWidth;
+      const end = start + binWidth;
+      const isLastOverflow = idx === binCount - 1 && hasOverflow;
+      const compactStart = formatAxisCompact(start, col.isCurrency);
+      const compactEnd = formatAxisCompact(end, false);
+      const fullStart = formatMeasure(start, {
+        isCurrency: col.isCurrency,
+        isPercentage: col.isPercentage,
+        compact: false,
+      });
+      const fullEnd = formatMeasure(end, {
+        isCurrency: col.isCurrency,
+        isPercentage: col.isPercentage,
+        compact: false,
+      });
+      return {
+        label: isLastOverflow ? `${fullStart} and above` : `${fullStart} – ${fullEnd}`,
+        shortLabel: isLastOverflow ? `${compactStart}+` : `${compactStart}–${compactEnd}`,
+        value: 0,
+        meta: '',
+      };
     });
-  }
 
-  // 5. Histogram for Primary Continuous Measure (clean 6-bin round ranges so axis labels never overlap)
+    for (const v of rawVals) {
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor((v - startEdge) / binWidth)));
+      bins[idx].value += 1;
+    }
+    for (const b of bins) {
+      b.meta = `${formatPercent((b.value / rawVals.length) * 100)} of ${entityNoun}`;
+    }
+
+    return {
+      id: `chart-hist-${col.name}`,
+      kind: 'histogram',
+      title: `Spread of ${col.label}`,
+      subtitle: `How individual ${entityNoun} cluster across value ranges`,
+      xLabel: col.label,
+      yLabel: `Count of ${entityNoun}`,
+      data: bins,
+      basis: basisLine,
+    };
+  };
+
+  // 5. Box Plot vs Histogram for Continuous columns
+  // Prefer Box Plot in place of Histogram for the primary measure when outlier count or skew is high;
+  // emit a Histogram for a clean secondary continuous column (or primary when outliers are low).
+  const continuousCols = activeCols.filter((c) => c.type === 'Continuous' && !c.isYearOrCode);
+  let histogramEmitted = false;
+  let boxPlotEmitted = false;
+
   if (primaryMeasure && primaryMeasure.type === 'Continuous') {
     const rawVals = rows
       .map((r) => getRowNumber(r, primaryMeasure.name))
@@ -1628,76 +1860,123 @@ function buildCharts(
       .sort((a, b) => a - b);
 
     if (rawVals.length >= 10) {
-      // Trim top 2% for bin span so 1-2 extreme outliers don't squish all normal bars into 1 bin
-      const p98 = rawVals[Math.min(rawVals.length - 1, Math.floor(rawVals.length * 0.98))];
-      const minV = rawVals[0];
-      const maxAll = rawVals[rawVals.length - 1];
-      const span = Math.max(p98 - minV, 1);
-      const binWidth = computeNiceStep(span / 6);
-      const startEdge = Math.max(0, Math.floor(minV / binWidth) * binWidth);
-      const binCount = Math.max(4, Math.min(6, Math.ceil((p98 - startEdge) / binWidth)));
-      const hasOverflow = maxAll > startEdge + binCount * binWidth;
+      const q1 = quantile(rawVals, 0.25);
+      const med = quantile(rawVals, 0.5);
+      const q3 = quantile(rawVals, 0.75);
+      const iqr = Math.max(0, q3 - q1);
+      const outlierCnt = rawVals.filter((v) => v < q1 - 1.5 * iqr || v > q3 + 1.5 * iqr).length;
+      const meanVal = primaryMeasure.mean ?? med;
+      const stronglySkewed =
+        med > 0 && (meanVal / med >= 1.35 || med / Math.max(meanVal, 0.001) >= 1.35);
+      const highOutliers = outlierCnt >= 5 || outlierCnt / rawVals.length >= 0.03;
 
-      const bins: ChartDataPoint[] = Array.from({ length: binCount }, (_, idx) => {
-        const start = startEdge + idx * binWidth;
-        const end = start + binWidth;
-        const isLastOverflow = idx === binCount - 1 && hasOverflow;
-        const compactStart = formatAxisCompact(start, primaryMeasure.isCurrency);
-        const compactEnd = formatAxisCompact(end, false);
-        const fullStart = formatMeasure(start, { isCurrency: primaryMeasure.isCurrency, compact: false });
-        const fullEnd = formatMeasure(end, { isCurrency: primaryMeasure.isCurrency, compact: false });
-        return {
-          label: isLastOverflow ? `${fullStart} and above` : `${fullStart} – ${fullEnd}`,
-          shortLabel: isLastOverflow ? `${compactStart}+` : `${compactStart}–${compactEnd}`,
-          value: 0,
-          meta: '',
-        };
-      });
-
-      for (const v of rawVals) {
-        const idx = Math.min(binCount - 1, Math.max(0, Math.floor((v - startEdge) / binWidth)));
-        bins[idx].value += 1;
+      if (highOutliers || stronglySkewed) {
+        charts.push(createBoxPlotChart(primaryMeasure, rawVals));
+        boxPlotEmitted = true;
+      } else {
+        charts.push(createHistogramChart(primaryMeasure, rawVals));
+        histogramEmitted = true;
       }
-      for (const b of bins) {
-        b.meta = `${formatPercent((b.value / rawVals.length) * 100)} of ${entityNoun}`;
-      }
+    }
+  }
 
+  // Emit complementary distribution chart on a secondary Continuous column (never duplicate same column)
+  const secondaryContCols = continuousCols.filter((c) => c.name !== primaryMeasure?.name);
+  if (boxPlotEmitted && !histogramEmitted && secondaryContCols.length > 0) {
+    // Pick the cleanest (lowest outlier count) secondary continuous column for a readable histogram
+    const cleanHistCol = [...secondaryContCols].sort((a, b) => a.outlierCount - b.outlierCount)[0];
+    const secVals = rows
+      .map((r) => getRowNumber(r, cleanHistCol.name))
+      .filter((v): v is number => v !== null)
+      .sort((a, b) => a - b);
+    if (secVals.length >= 10) {
+      charts.push(createHistogramChart(cleanHistCol, secVals));
+      histogramEmitted = true;
+    }
+  } else if (!boxPlotEmitted && secondaryContCols.length > 0) {
+    // If primary was symmetric, check if another continuous column is skewed / outlier-heavy for a box plot
+    const skewedCol = [...secondaryContCols]
+      .filter((c) => c.outlierCount >= 3 || (c.median && c.mean && c.mean > c.median * 1.3))
+      .sort((a, b) => b.outlierCount - a.outlierCount)[0];
+    if (skewedCol) {
+      const secVals = rows
+        .map((r) => getRowNumber(r, skewedCol.name))
+        .filter((v): v is number => v !== null)
+        .sort((a, b) => a - b);
+      if (secVals.length >= 10) {
+        charts.push(createBoxPlotChart(skewedCol, secVals));
+        boxPlotEmitted = true;
+      }
+    }
+  }
+
+  // 6. Donut chart for a share-friendly Nominal column (2–6 distinct values) not already plotted;
+  //    falls back to Bar chart for Discrete / wider categorical columns.
+  const unusedDonutCols = activeCols.filter(
+    (c) =>
+      c.type === 'Nominal' &&
+      !c.isYearOrCode &&
+      c.topValues &&
+      c.topValues.length >= 2 &&
+      c.uniqueCount >= 2 &&
+      c.uniqueCount <= 6 &&
+      !charts.some((ch) => ch.id.includes(c.name))
+  );
+
+  const donutCandidate =
+    unusedDonutCols.find((c) =>
+      /payment|transaction_?type|order_?type|dietary|channel|account_?type|status|segment|gender|plan|tier/i.test(
+        c.name
+      )
+    ) ?? unusedDonutCols[0];
+
+  if (donutCandidate && donutCandidate.topValues) {
+    const slices = donutCandidate.topValues.slice(0, 6);
+    const totalSliceCount = slices.reduce((s, t) => s + t.count, 0);
+    charts.push({
+      id: `chart-donut-${donutCandidate.name}`,
+      kind: 'donut',
+      title: `${donutCandidate.label} Share`,
+      subtitle: `Share of ${formatIndianNumber(totalSliceCount)} ${entityNoun} across ${slices.length} ${donutCandidate.label.toLowerCase()} groups`,
+      xLabel: donutCandidate.label,
+      yLabel: `Count of ${entityNoun}`,
+      data: slices.map((t) => ({
+        label: t.value,
+        value: t.count,
+        meta: `${formatPercent(t.pct)} share`,
+      })),
+      donutTotal: totalSliceCount,
+      entityNoun,
+      basis: basisLine,
+    });
+  } else {
+    const barCandidate =
+      activeCols.find(
+        (c) => c.type === 'Nominal' && /payment|transaction_?type|brand/i.test(c.name) && c.topValues
+      ) ??
+      activeCols.find(
+        (c) => c.type === 'Discrete' && c.topValues && c.topValues.length >= 2 && c.topValues.length <= 10
+      );
+
+    if (barCandidate && barCandidate.topValues && !charts.some((ch) => ch.id.includes(barCandidate.name))) {
       charts.push({
-        id: `chart-hist-${primaryMeasure.name}`,
-        kind: 'histogram',
-        title: `Spread of ${primaryMeasure.label}`,
-        subtitle: `How individual ${entityNoun} cluster across value ranges`,
-        xLabel: primaryMeasure.label,
+        id: `chart-bar-${barCandidate.name}`,
+        kind: 'bar',
+        title: `${barCandidate.label} Breakdown`,
+        subtitle: `Count of ${entityNoun} per ${barCandidate.label.toLowerCase()}`,
+        xLabel: barCandidate.label,
         yLabel: `Count of ${entityNoun}`,
-        data: bins,
+        data: barCandidate.topValues.slice(0, 7).map((t) => ({
+          label: t.value,
+          value: t.count,
+          meta: `${formatPercent(t.pct)} share`,
+        })),
         basis: basisLine,
       });
     }
   }
 
-  // 6. Bar chart for Discrete or Payment/Boolean breakdown
-  const barCandidate =
-    activeCols.find((c) => c.type === 'Nominal' && /payment|transaction_?type|brand/i.test(c.name) && c.topValues) ??
-    activeCols.find((c) => c.type === 'Discrete' && c.topValues && c.topValues.length >= 2 && c.topValues.length <= 10);
-
-  if (barCandidate && barCandidate.topValues && !charts.some((ch) => ch.id.includes(barCandidate.name))) {
-    charts.push({
-      id: `chart-bar-${barCandidate.name}`,
-      kind: 'bar',
-      title: `${barCandidate.label} Breakdown`,
-      subtitle: `Count of ${entityNoun} per ${barCandidate.label.toLowerCase()}`,
-      xLabel: barCandidate.label,
-      yLabel: `Count of ${entityNoun}`,
-      data: barCandidate.topValues.slice(0, 7).map((t) => ({
-        label: t.value,
-        value: t.count,
-        meta: `${formatPercent(t.pct)} share`,
-      })),
-      basis: basisLine,
-    });
-  }
-
-  return charts.slice(0, 6);
+  return charts.slice(0, 8);
 }
 
 /**

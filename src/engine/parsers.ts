@@ -38,7 +38,11 @@ export function sampleRowsDeterministically<T>(
 /**
  * RFC-4180 aware CSV/TSV/semicolon parser that handles quoted fields, escaped quotes, and CRLF.
  */
-export function parseCsvText(text: string, fileName = 'data.csv'): ParsedDataset {
+export function parseCsvText(
+  text: string,
+  fileName = 'data.csv',
+  forcedDelimiter?: string
+): ParsedDataset {
   const cleaned = text.replace(/^\uFEFF/, '').trim();
   if (!cleaned) {
     throw new FriendlyFileError(
@@ -46,10 +50,10 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedDataset
     );
   }
 
-  // Detect delimiter from first non-empty line
+  // Detect delimiter from first non-empty line unless caller supplied one
   const firstLineEnd = cleaned.search(/\r?\n/);
   const firstLine = firstLineEnd === -1 ? cleaned : cleaned.slice(0, firstLineEnd);
-  const delimiter = detectDelimiter(firstLine);
+  const delimiter = forcedDelimiter ?? detectDelimiter(firstLine);
 
   const matrix: string[][] = [];
   let row: string[] = [];
@@ -148,25 +152,93 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedDataset
   };
 }
 
+function countDelimInLine(line: string, delim: string): number {
+  let inQ = false;
+  let count = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && ch === delim) count++;
+  }
+  return count;
+}
+
 function detectDelimiter(headerLine: string): string {
-  const candidates = [',', ';', '\t', '|'];
+  const candidates = ['\t', ',', ';', '|'];
   let best = ',';
   let bestCount = 0;
 
   for (const delim of candidates) {
-    let inQ = false;
-    let count = 0;
-    for (let i = 0; i < headerLine.length; i++) {
-      const ch = headerLine[i];
-      if (ch === '"') inQ = !inQ;
-      else if (!inQ && ch === delim) count++;
-    }
+    const count = countDelimInLine(headerLine, delim);
     if (count > bestCount) {
       bestCount = count;
       best = delim;
     }
   }
   return best;
+}
+
+function detectPastedDelimiter(lines: string[]): string | null {
+  const sampleLines = lines.slice(0, Math.min(6, lines.length));
+  const candidates = ['\t', ',', ';', '|'];
+  let best: string | null = null;
+  let bestScore = 0;
+
+  for (const delim of candidates) {
+    const counts = sampleLines.map((l) => countDelimInLine(l, delim));
+    const headerCount = counts[0] ?? 0;
+    if (headerCount < 1) continue;
+    // Reward consistent column separators across sample rows, with slight priority for tab (Excel/Sheets copy-paste)
+    const matchingRows = counts.filter((c) => c === headerCount).length;
+    const positiveRows = counts.filter((c) => c >= 1).length;
+    const consistency = matchingRows / sampleLines.length;
+    const tabBonus = delim === '\t' ? 1.15 : 1;
+    const score = (headerCount + positiveRows * 2) * (0.5 + consistency) * tabBonus;
+    if (score > bestScore) {
+      bestScore = score;
+      best = delim;
+    }
+  }
+  return best;
+}
+
+/**
+ * Parse raw table text pasted from Excel, Google Sheets, or any delimited CSV/TSV/semicolon/pipe text.
+ * Always labels the resulting dataset as "pasted-data" and throws clear FriendlyFileError messages on invalid input.
+ */
+export function parsePastedTableText(text: string): ParsedDataset {
+  const cleaned = text.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    throw new FriendlyFileError(
+      'Paste a table copied from Excel, Google Sheets, or any CSV text — include a header row and at least two rows of data.'
+    );
+  }
+
+  const rawLines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (rawLines.length < 2) {
+    throw new FriendlyFileError(
+      'Please paste at least a header row plus two rows of data (copied from Excel, Google Sheets, or CSV text).'
+    );
+  }
+
+  const delimiter = detectPastedDelimiter(rawLines);
+  if (!delimiter) {
+    throw new FriendlyFileError(
+      'We could not detect separate columns in your pasted text. Copy a table with at least two columns separated by tabs, commas, semicolons, or pipes.'
+    );
+  }
+
+  const parsed = parseCsvText(cleaned, 'pasted-data', delimiter);
+  if (parsed.columns.length < 2) {
+    throw new FriendlyFileError(
+      'We found only one column in the pasted text. Include at least two columns separated by tabs, commas, semicolons, or pipes.'
+    );
+  }
+  return parsed;
 }
 
 function deduplicateHeaders(raw: string[]): string[] {

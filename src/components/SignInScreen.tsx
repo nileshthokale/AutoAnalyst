@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isLocalHostname } from '../engine/mode';
+import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
+import type { SampleDatasetMeta } from '../engine/sampleCatalog';
 import type { UserProfile } from '../engine/types';
 import { AuroraHero } from './AuroraHero';
 import { MarqueeStrip } from './MarqueeStrip';
@@ -8,6 +10,7 @@ import { SeoLandingContent } from './SeoLandingContent';
 
 interface SignInScreenProps {
   onComplete: (profile: UserProfile) => void;
+  onSampleSelected: (sample: SampleDatasetMeta) => void;
   notice?: string | null;
   heroAnimateDelay?: number;
   onOpenPrivacy?: () => void;
@@ -40,6 +43,7 @@ const HOW_IT_WORKS_STEPS = [
 
 export function SignInScreen({
   onComplete,
+  onSampleSelected,
   notice,
   heroAnimateDelay = 0.08,
   onOpenPrivacy,
@@ -109,6 +113,11 @@ export function SignInScreen({
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const scrollToSamples = () => {
+    const el = document.getElementById('section-samples');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <main>
       {/* 1. Full-Viewport 100vh Iridescent Aurora Hero */}
@@ -116,6 +125,7 @@ export function SignInScreen({
         scrollLabel="Sign in to start"
         onScrollCue={scrollToSignIn}
         animateDelay={heroAnimateDelay}
+        secondaryAction={{ label: 'Explore sample datasets ↓', onClick: scrollToSamples }}
       />
 
       {/* 2. Autonomous Marquee Strip */}
@@ -327,7 +337,69 @@ export function SignInScreen({
         </div>
       </section>
 
-      {/* 4. How It Works editorial overview — Full-Height Scene with Giant Numbered Rows */}
+      {/* 4. Built-in Sample Datasets — Open for instant guest trial without sign-in */}
+      <section
+        id="section-samples"
+        className="band-contrast min-h-0 xl:min-h-[92svh] flex flex-col justify-center py-16 md:py-24 lg:py-32 xl:py-48 scroll-mt-12"
+        aria-labelledby="guest-sample-datasets-heading"
+      >
+        <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          <ScrollReveal>
+            <p className="meta-key mb-4 sm:mb-6">Sample Data · No Sign-In Required</p>
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 sm:gap-8">
+              <h2 id="guest-sample-datasets-heading" className="type-mega max-w-[54rem]">
+                Try real datasets.
+              </h2>
+              <p className="text-base text-[var(--band-secondary)] max-w-[24rem]">
+                Explore every dashboard style, Customise panel, and chart on any built-in sample right now — sign in only when you upload your own file or download reports.
+              </p>
+            </div>
+          </ScrollReveal>
+
+          <div className="mt-10 md:mt-16 xl:mt-24 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 xl:gap-8 items-stretch">
+            {SAMPLE_CATALOG.map((sample, idx) => (
+              <ScrollReveal key={sample.id} delay={idx * 0.08} className="flex">
+                <button
+                  type="button"
+                  onClick={() => onSampleSelected(sample)}
+                  className="card-invert rounded-[24px] text-left flex flex-col justify-between min-h-[260px] md:min-h-[340px] xl:min-h-[420px] p-6 md:p-8 lg:p-9 xl:p-12 w-full cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-4 mb-6 md:mb-8 xl:mb-10">
+                      <span className="text-4xl md:text-5xl xl:text-6xl font-light tracking-[-0.04em] leading-none text-[var(--band-display)] card-invert-title tabular-nums">
+                        0{idx + 1}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="text-2xl text-[var(--band-fg)] card-invert-arrow"
+                      >
+                        →
+                      </span>
+                    </div>
+
+                    <p className="meta-key card-invert-meta tabular-nums mb-3 sm:mb-4">
+                      {sample.rowCountLabel} · {sample.columnCountLabel}
+                    </p>
+
+                    <h3 className="font-serif-display text-2xl md:text-3xl xl:text-4xl text-[var(--band-display)] card-invert-title">
+                      {sample.title}
+                    </h3>
+                    <p className="mt-3 sm:mt-5 text-[15px] md:text-base xl:text-lg leading-relaxed text-[var(--band-secondary)] card-invert-body">
+                      {sample.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="mt-8 md:mt-10 xl:mt-12 pt-5 sm:pt-6 border-t border-current/12 text-sm xl:text-xs text-[var(--band-muted)] card-invert-meta">
+                    {sample.highlights}
+                  </div>
+                </button>
+              </ScrollReveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. How It Works editorial overview — Full-Height Scene with Giant Numbered Rows */}
       <section
         id="section-how-it-works"
         aria-labelledby="heading-signin-how"
