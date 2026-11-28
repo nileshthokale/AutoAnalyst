@@ -142,6 +142,12 @@ test('Public SEO route parser and per-page metadata match all 7 new URLs exactly
 
   assert.equal(parsePublicRoute('/').kind, 'app');
 
+  const loginRoute = parsePublicRoute('/login');
+  assert.equal(loginRoute.kind, 'login');
+  const loginMeta = getSeoMetaForRoute(loginRoute);
+  assert.equal(loginMeta.title, 'Sign in — AutoAnalyst');
+  assert.ok(loginMeta.robots?.includes('noindex'));
+
   const missing = parsePublicRoute('/this-page-does-not-exist');
   assert.equal(missing.kind, 'not-found');
   const missingMeta = getSeoMetaForRoute(missing);

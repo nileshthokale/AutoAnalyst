@@ -3,6 +3,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { NavTarget, ThemeMode } from './components/Header';
 import { HeroBlock, HeroLines } from './components/MotionPrimitives';
+import { LoginPage } from './components/LoginPage';
 import { NotFoundPage } from './components/NotFoundPage';
 import { Preloader } from './components/Preloader';
 import { SignInScreen } from './components/SignInScreen';
@@ -64,9 +65,48 @@ type AppStep =
 
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
 const LIVE_USER_STORAGE_KEY = 'autoanalyst-live-user';
+const LOGIN_RETURN_STORAGE_KEY = 'autoanalyst-login-return';
 const PROCESSING_STAGE_COUNT = 6;
-const GUEST_SAMPLE_GATE_MESSAGE =
-  'You are exploring a sample. Sign in free to upload your own file and download reports — it takes 10 seconds.';
+
+type LoginReturnTarget =
+  | { kind: 'public-path'; pathname: string }
+  | { kind: 'app-step'; step: AppStep; activeNav: NavTarget; scrollId?: string };
+
+function saveLoginReturnTarget(target: LoginReturnTarget | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!target) {
+      window.sessionStorage.removeItem(LOGIN_RETURN_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(LOGIN_RETURN_STORAGE_KEY, JSON.stringify(target));
+    }
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
+}
+
+function loadLoginReturnTarget(): LoginReturnTarget | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(LOGIN_RETURN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LoginReturnTarget>;
+    if (parsed.kind === 'public-path' && typeof parsed.pathname === 'string' && parsed.pathname.startsWith('/')) {
+      return { kind: 'public-path', pathname: parsed.pathname };
+    }
+    if (parsed.kind === 'app-step' && typeof parsed.step === 'string' && typeof parsed.activeNav === 'string') {
+      return {
+        kind: 'app-step',
+        step: parsed.step as AppStep,
+        activeNav: parsed.activeNav as NavTarget,
+        scrollId: typeof parsed.scrollId === 'string' ? parsed.scrollId : undefined,
+      };
+    }
+  } catch {
+    // Ignore malformed storage values
+  }
+  return null;
+}
 
 const VALID_ROLES = new Set<UserProfile['role']>(['Student', 'Data Analyst', 'Business']);
 
@@ -135,7 +175,10 @@ function clearSavedLiveUser(): void {
 }
 
 function getGatedFeatureName(target: NavTarget, explicitLabel?: string): string {
-  if (explicitLabel) return explicitLabel;
+  if (explicitLabel) {
+    if (explicitLabel.toLowerCase() === 'upload file') return 'Upload';
+    return explicitLabel;
+  }
   if (target === 'dashboard') return 'Dashboard';
   if (target === 'analyse') return 'Analyse';
   if (target === 'samples') return 'Sample Data';
@@ -152,7 +195,7 @@ function LazyRouteFallback() {
 
 export default function App() {
   // Mode decided by hostname: local/private-LAN addresses => Local mode; any public hostname => Live mode (sign-in mandatory)
-  const [isLocalMode, setIsLocalMode] = useState<boolean>(() => detectLocalMode());
+  const [isLocalMode] = useState<boolean>(() => detectLocalMode());
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [user, setUser] = useState<UserProfile | null>(() =>
@@ -165,9 +208,15 @@ export default function App() {
         }
       : loadSavedLiveUser()
   );
-  const [publicRoute, setPublicRoute] = useState<PublicPageRoute>(() =>
-    typeof window !== 'undefined' ? parsePublicRoute(window.location.pathname) : { kind: 'app' }
-  );
+  const [publicRoute, setPublicRoute] = useState<PublicPageRoute>(() => {
+    if (typeof window === 'undefined') return { kind: 'app' };
+    const parsed = parsePublicRoute(window.location.pathname);
+    // Local mode has no login page at all — redirect /login straight into the tool
+    if (detectLocalMode() && parsed.kind === 'login') {
+      return { kind: 'app' };
+    }
+    return parsed;
+  });
   const [step, setStep] = useState<AppStep>(() => {
     if (detectLocalMode()) return 'upload';
     return loadSavedLiveUser() ? 'upload' : 'signin';
@@ -179,12 +228,15 @@ export default function App() {
     if (initial.kind === 'guides-index' || initial.kind === 'guide') return 'guides';
     return 'home';
   });
-  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [gatedToast, setGatedToast] = useState<string | null>(null);
-  const [signInHighlightKey, setSignInHighlightKey] = useState<number>(0);
   const [showPreloader, setShowPreloader] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    if (parsePublicRoute(window.location.pathname).kind !== 'app') return false;
+    const initial = parsePublicRoute(window.location.pathname);
+    if (detectLocalMode() && initial.kind === 'login') {
+      return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    if (initial.kind !== 'app') return false;
     return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
@@ -201,6 +253,7 @@ export default function App() {
   const themeTransitionTimerRef = useRef<number | null>(null);
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
+  const loginReturnRef = useRef<LoginReturnTarget | null>(loadLoginReturnTarget());
   const analyzerRef = useRef<typeof import('./engine/analyzer')['runAutoAnalysis'] | null>(null);
 
   const refreshHistory = useCallback(async () => {
@@ -240,17 +293,6 @@ export default function App() {
     setGatedToast(null);
   }, []);
 
-  const showGatedToast = useCallback((message: string) => {
-    if (gatedToastTimerRef.current !== null) {
-      window.clearTimeout(gatedToastTimerRef.current);
-    }
-    setGatedToast(message);
-    gatedToastTimerRef.current = window.setTimeout(() => {
-      setGatedToast(null);
-      gatedToastTimerRef.current = null;
-    }, 4500);
-  }, []);
-
   useEffect(() => {
     return () => {
       clearProcessingTimer();
@@ -278,53 +320,103 @@ export default function App() {
     applyDocumentSeo(getSeoMetaForRoute(publicRoute));
   }, [publicRoute]);
 
-  // Keep browser Back / Forward history in sync for /tools/*, /guides/*, and /
+  const syncHistoryPath = useCallback((path: string, replace = false) => {
+    if (typeof window === 'undefined') return;
+    const preserveSearch =
+      isLocalHostname() && window.location.search.includes('mode=live') ? '?mode=live' : '';
+    const nextUrl = `${path}${preserveSearch}`;
+    if (window.location.pathname !== path || window.location.search !== preserveSearch) {
+      if (replace) {
+        window.history.replaceState({}, '', nextUrl);
+      } else {
+        window.history.pushState({}, '', nextUrl);
+      }
+    }
+  }, []);
+
+  // Local mode never exposes /login — redirect straight into the tool immediately.
+  // Also redirect already signed-in Live users away from /login into the workspace.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const currentParsed = parsePublicRoute(window.location.pathname);
+    if (isLocalMode && (currentParsed.kind === 'login' || publicRoute.kind === 'login')) {
+      window.history.replaceState({}, '', '/');
+      if (publicRoute.kind === 'login') {
+        setPublicRoute({ kind: 'app' });
+      }
+      setStep('upload');
+      setActiveNav('home');
+      return;
+    }
+    if (!isLocalMode && user?.mode === 'live' && publicRoute.kind === 'login') {
+      syncHistoryPath('/', true);
+      setPublicRoute({ kind: 'app' });
+      setStep(report ? 'dashboard' : 'upload');
+      setActiveNav(report ? 'dashboard' : 'home');
+    }
+  }, [isLocalMode, user, publicRoute.kind, report, syncHistoryPath]);
+
+  // Keep browser Back / Forward history in sync for /login, /tools/*, /guides/*, and /
   useEffect(() => {
     const handlePopState = () => {
       const next = parsePublicRoute(window.location.pathname);
+      if (isLocalMode && next.kind === 'login') {
+        window.history.replaceState({}, '', '/');
+        setPublicRoute({ kind: 'app' });
+        setStep('upload');
+        setActiveNav('home');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+      if (!isLocalMode && user?.mode === 'live' && next.kind === 'login') {
+        syncHistoryPath('/', true);
+        setPublicRoute({ kind: 'app' });
+        setStep('upload');
+        setActiveNav('home');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
       setPublicRoute(next);
       if (next.kind === 'tool') {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else {
+      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
-
-  const syncHistoryPath = useCallback((path: string) => {
-    if (typeof window === 'undefined') return;
-    const preserveSearch =
-      isLocalHostname() && window.location.search.includes('mode=live') ? '?mode=live' : '';
-    const nextUrl = `${path}${preserveSearch}`;
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, '', nextUrl);
-    }
-  }, []);
+  }, [isLocalMode, user, syncHistoryPath]);
 
   const navigateToPath = useCallback(
     (path: string) => {
       clearProcessingTimer();
       clearGatedToast();
       pendingScrollIdRef.current = null;
-      setSignInNotice(null);
-      syncHistoryPath(path);
+      setLoginNotice(null);
       const nextRoute = parsePublicRoute(path);
+      if (isLocalMode && nextRoute.kind === 'login') {
+        window.history.replaceState({}, '', '/');
+        setPublicRoute({ kind: 'app' });
+        setStep('upload');
+        setActiveNav('home');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+      syncHistoryPath(path);
       setPublicRoute(nextRoute);
       if (nextRoute.kind === 'tool') {
         setActiveNav('tools');
       } else if (nextRoute.kind === 'guides-index' || nextRoute.kind === 'guide') {
         setActiveNav('guides');
-      } else {
+      } else if (nextRoute.kind !== 'login' && nextRoute.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [clearGatedToast, syncHistoryPath]
+    [clearGatedToast, isLocalMode, syncHistoryPath]
   );
 
   const isLiveGuest = !isLocalMode && (!user || user.mode === 'local');
@@ -397,23 +489,120 @@ export default function App() {
     });
   };
 
-  const handleContinueWithoutSignIn = () => {
-    if (!isLocalHostname()) return;
+  const openLoginPage = (options?: {
+    featureName?: string;
+    returnTarget?: LoginReturnTarget;
+  }) => {
     clearProcessingTimer();
     clearGatedToast();
     pendingScrollIdRef.current = null;
-    setIsLocalMode(true);
-    setUser({
-      mode: 'local',
-      name: '',
-      email: '',
-      role: 'Data Analyst',
-    });
-    setSignInNotice(null);
+
+    if (isLocalMode) {
+      window.history.replaceState({}, '', '/');
+      setPublicRoute({ kind: 'app' });
+      setStep('upload');
+      setActiveNav('home');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+
+    let resolvedReturn: LoginReturnTarget | null = options?.returnTarget ?? null;
+    if (!resolvedReturn) {
+      if (
+        publicRoute.kind === 'tool' ||
+        publicRoute.kind === 'guides-index' ||
+        publicRoute.kind === 'guide'
+      ) {
+        resolvedReturn = {
+          kind: 'public-path',
+          pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+        };
+      } else if (
+        publicRoute.kind === 'app' &&
+        (step === 'dashboard' ||
+          step === 'history' ||
+          step === 'how-it-works' ||
+          step === 'privacy')
+      ) {
+        resolvedReturn = {
+          kind: 'app-step',
+          step,
+          activeNav,
+        };
+      } else {
+        resolvedReturn = {
+          kind: 'app-step',
+          step: 'upload',
+          activeNav: 'home',
+        };
+      }
+    }
+
+    loginReturnRef.current = resolvedReturn;
+    saveLoginReturnTarget(resolvedReturn);
+
+    setLoginNotice(
+      options?.featureName
+        ? `Please sign in to use ${options.featureName} — it is free and takes 10 seconds.`
+        : null
+    );
+    syncHistoryPath('/login');
+    setPublicRoute({ kind: 'login' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLoginComplete = (profile: UserProfile) => {
+    saveLiveUser(profile);
+    registerUserInBackground(profile);
+    clearGatedToast();
+    setUser(profile);
+    setLoginNotice(null);
     setUploadError(null);
-    setSignInHighlightKey(0);
-    setStep('upload');
-    setActiveNav('home');
+
+    const target = loginReturnRef.current ?? loadLoginReturnTarget();
+    loginReturnRef.current = null;
+    saveLoginReturnTarget(null);
+
+    if (target?.kind === 'public-path') {
+      const destRoute = parsePublicRoute(target.pathname);
+      if (destRoute.kind !== 'login' && destRoute.kind !== 'not-found') {
+        syncHistoryPath(target.pathname, true);
+        setPublicRoute(destRoute);
+        setStep('upload');
+        if (destRoute.kind === 'tool') {
+          setActiveNav('tools');
+        } else if (destRoute.kind === 'guides-index' || destRoute.kind === 'guide') {
+          setActiveNav('guides');
+        } else {
+          setActiveNav('home');
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+    }
+
+    syncHistoryPath('/', true);
+    setPublicRoute({ kind: 'app' });
+
+    if (target?.kind === 'app-step') {
+      const destStep = target.step === 'signin' ? 'upload' : target.step;
+      setStep(destStep);
+      setActiveNav(target.activeNav);
+      if (target.scrollId) {
+        pendingScrollIdRef.current = target.scrollId;
+      } else {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      return;
+    }
+
+    if (report?.fileFormat === 'Sample' || activeHistoryMeta !== null) {
+      setStep('dashboard');
+      setActiveNav('dashboard');
+    } else {
+      setStep('upload');
+      setActiveNav('home');
+    }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -423,32 +612,20 @@ export default function App() {
     clearSavedLiveUser();
     disableGoogleAutoSelect();
     pendingScrollIdRef.current = null;
+    loginReturnRef.current = null;
+    saveLoginReturnTarget(null);
     setUser(null);
     setDataset(null);
     setOverrides({});
     setReport(null);
     setActiveHistoryMeta(null);
     setUploadError(null);
-    setSignInNotice(null);
-    setSignInHighlightKey(0);
+    setLoginNotice(null);
+    syncHistoryPath('/');
+    setPublicRoute({ kind: 'app' });
     setStep('signin');
     setActiveNav('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const promptGuestSignIn = (showSampleNotice: boolean) => {
-    clearProcessingTimer();
-    const changingStep = step !== 'signin';
-    setStep('signin');
-    setActiveNav('home');
-    setSignInNotice(null);
-    if (showSampleNotice) {
-      showGatedToast(GUEST_SAMPLE_GATE_MESSAGE);
-    } else {
-      clearGatedToast();
-    }
-    setSignInHighlightKey((k) => k + 1);
-    scrollToElement('section-signin', changingStep);
   };
 
   const handleNavigate = (target: NavTarget, featureLabel?: string) => {
@@ -464,16 +641,16 @@ export default function App() {
     }
 
     const leavingPublicRoute = publicRoute.kind !== 'app';
-    if (leavingPublicRoute) {
-      syncHistoryPath('/');
-      setPublicRoute({ kind: 'app' });
-    }
 
     // Dedicated full History, How It Works, and Privacy pages — accessible in both Local and Live modes (even before sign-in)
     if (target === 'history' || target === 'how-it-works' || target === 'privacy') {
+      if (leavingPublicRoute) {
+        syncHistoryPath('/');
+        setPublicRoute({ kind: 'app' });
+      }
       clearGatedToast();
       pendingScrollIdRef.current = null;
-      setSignInNotice(null);
+      setLoginNotice(null);
       setActiveNav(target);
       setStep(target);
       if (target === 'history') {
@@ -484,25 +661,32 @@ export default function App() {
     }
 
     // Live mode before sign-in: Home, Contact, Sample Data, History, and an active guest sample / history Dashboard are open;
-    // own-file Upload / Analyse remain gated with a clear notice & scroll to sign-in.
+    // own-file Upload / Analyse / empty Dashboard navigate directly to /login with a clear feature note.
     if (isLiveGuest) {
       if (target === 'dashboard' && (report?.fileFormat === 'Sample' || activeHistoryMeta !== null)) {
+        if (leavingPublicRoute) {
+          syncHistoryPath('/');
+          setPublicRoute({ kind: 'app' });
+        }
         clearGatedToast();
         pendingScrollIdRef.current = null;
-        setSignInNotice(null);
+        setLoginNotice(null);
         setStep('dashboard');
         setActiveNav('dashboard');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
-      const changingStep = leavingPublicRoute || step !== 'signin';
-      setStep('signin');
-      setActiveNav(target === 'samples' ? 'samples' : 'home');
-
       if (target === 'home' || target === 'contact' || target === 'samples') {
+        if (leavingPublicRoute) {
+          syncHistoryPath('/');
+          setPublicRoute({ kind: 'app' });
+        }
+        const changingStep = leavingPublicRoute || step !== 'signin';
+        setStep('signin');
+        setActiveNav(target === 'samples' ? 'samples' : 'home');
         clearGatedToast();
-        setSignInNotice(null);
+        setLoginNotice(null);
         if (target === 'contact') {
           scrollToElement('section-contact', changingStep);
         } else if (target === 'samples') {
@@ -511,21 +695,32 @@ export default function App() {
           pendingScrollIdRef.current = null;
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
-      } else {
-        const isExploringSample = report?.fileFormat === 'Sample' || step === 'dashboard';
-        const message = isExploringSample
-          ? GUEST_SAMPLE_GATE_MESSAGE
-          : `Please sign in to use ${getGatedFeatureName(target, featureLabel)} — it is free and takes 10 seconds.`;
-        setSignInNotice(null);
-        showGatedToast(message);
-        setSignInHighlightKey((k) => k + 1);
-        scrollToElement('section-signin', changingStep);
+        return;
       }
+
+      const gatedName = getGatedFeatureName(target, featureLabel);
+      openLoginPage({
+        featureName: gatedName,
+        returnTarget:
+          target === 'dashboard'
+            ? { kind: 'app-step', step: 'dashboard', activeNav: 'dashboard' }
+            : {
+                kind: 'app-step',
+                step: 'upload',
+                activeNav: 'analyse',
+                scrollId: 'section-upload',
+              },
+      });
       return;
     }
 
+    if (leavingPublicRoute) {
+      syncHistoryPath('/');
+      setPublicRoute({ kind: 'app' });
+    }
+
     clearGatedToast();
-    setSignInNotice(null);
+    setLoginNotice(null);
     setActiveNav(target === 'contact' ? 'home' : target);
 
     if (target === 'dashboard') {
@@ -552,7 +747,15 @@ export default function App() {
   const runAnalysisPipeline = async (parsed: ParsedDataset) => {
     // On live site before sign-in, ONLY the 3 built-in Sample datasets may run; own files & pasted tables stay gated
     if (isLiveGuest && parsed.fileFormat !== 'Sample') {
-      promptGuestSignIn(isGuestSampleActive);
+      openLoginPage({
+        featureName: 'Upload',
+        returnTarget: {
+          kind: 'app-step',
+          step: 'upload',
+          activeNav: 'analyse',
+          scrollId: 'section-upload',
+        },
+      });
       return;
     }
     clearProcessingTimer();
@@ -666,7 +869,15 @@ export default function App() {
 
   const handleFileSelected = async (file: File) => {
     if (isLiveGuest) {
-      promptGuestSignIn(isGuestSampleActive);
+      openLoginPage({
+        featureName: 'Upload',
+        returnTarget: {
+          kind: 'app-step',
+          step: 'upload',
+          activeNav: 'analyse',
+          scrollId: 'section-upload',
+        },
+      });
       return;
     }
     setUploadError(null);
@@ -680,7 +891,7 @@ export default function App() {
         message = err.message;
       } else if (err instanceof RangeError) {
         message =
-          'This file is too large for your browser memory to read. Split it into a smaller file under 50 MB and try again.';
+          'This file is too large for your browser memory to process at once. Split it into a smaller file under 50 MB and try again.';
       } else {
         message =
           'We could not open this file — it may be corrupted, password-protected, or not a valid CSV, Excel (.xlsx), JSON, or XML file.';
@@ -691,7 +902,15 @@ export default function App() {
 
   const handlePasteData = async (text: string) => {
     if (isLiveGuest) {
-      promptGuestSignIn(isGuestSampleActive);
+      openLoginPage({
+        featureName: 'Upload',
+        returnTarget: {
+          kind: 'app-step',
+          step: 'upload',
+          activeNav: 'analyse',
+          scrollId: 'section-upload',
+        },
+      });
       return;
     }
     setUploadError(null);
@@ -756,17 +975,19 @@ export default function App() {
   const screenKey =
     publicRoute.kind === 'not-found'
       ? `not-found-${publicRoute.pathname}`
-      : publicRoute.kind === 'tool'
-        ? `tool-${publicRoute.toolId}`
-        : publicRoute.kind === 'guides-index'
-          ? 'guides-index'
-          : publicRoute.kind === 'guide'
-            ? `guide-${publicRoute.slug}`
-            : effectiveStep === 'dashboard'
-              ? report
-                ? `dashboard-${report.id}`
-                : 'dashboard-empty'
-              : effectiveStep;
+      : publicRoute.kind === 'login'
+        ? 'login'
+        : publicRoute.kind === 'tool'
+          ? `tool-${publicRoute.toolId}`
+          : publicRoute.kind === 'guides-index'
+            ? 'guides-index'
+            : publicRoute.kind === 'guide'
+              ? `guide-${publicRoute.slug}`
+              : effectiveStep === 'dashboard'
+                ? report
+                  ? `dashboard-${report.id}`
+                  : 'dashboard-empty'
+                : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -794,8 +1015,9 @@ export default function App() {
       <Header
         theme={theme}
         onToggleTheme={toggleTheme}
-        activeNav={publicRoute.kind === 'not-found' ? null : activeNav}
+        activeNav={publicRoute.kind === 'not-found' || publicRoute.kind === 'login' ? null : activeNav}
         onNavigate={handleNavigate}
+        onOpenLogin={() => openLoginPage()}
         onSignOut={handleSignOut}
         isLocalMode={isLocalMode}
         user={user}
@@ -837,6 +1059,15 @@ export default function App() {
                 />
               )}
 
+              {publicRoute.kind === 'login' && !isLocalMode && (
+                <LoginPage
+                  notice={loginNotice}
+                  theme={theme}
+                  onOpenPrivacy={() => handleNavigate('privacy')}
+                  onComplete={handleLoginComplete}
+                />
+              )}
+
               {publicRoute.kind === 'tool' && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <MiniToolsPage
@@ -861,34 +1092,14 @@ export default function App() {
 
               {publicRoute.kind === 'app' && effectiveStep === 'signin' && (
                 <SignInScreen
-                  notice={signInNotice}
                   heroAnimateDelay={0.04}
-                  highlightSignal={signInHighlightKey}
-                  theme={theme}
                   historyEntries={historyEntries}
                   onOpenHistoryEntry={handleOpenHistoryEntry}
                   onDeleteHistoryEntry={handleDeleteHistoryEntry}
                   onOpenHistoryPage={() => handleNavigate('history')}
                   onOpenPrivacy={() => handleNavigate('privacy')}
                   onSampleSelected={handleSampleSelected}
-                  onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
-                  onComplete={(profile) => {
-                    saveLiveUser(profile);
-                    registerUserInBackground(profile);
-                    clearGatedToast();
-                    setUser(profile);
-                    setSignInNotice(null);
-                    setUploadError(null);
-                    setSignInHighlightKey(0);
-                    if (report?.fileFormat === 'Sample' || activeHistoryMeta !== null) {
-                      setStep('dashboard');
-                      setActiveNav('dashboard');
-                    } else {
-                      setStep('upload');
-                      setActiveNav('home');
-                    }
-                    window.scrollTo({ top: 0, behavior: 'auto' });
-                  }}
+                  onOpenLogin={() => openLoginPage()}
                 />
               )}
 
@@ -960,13 +1171,38 @@ export default function App() {
                     onOverrideColumn={handleOverrideColumn}
                     onResetOverrides={handleResetOverrides}
                     isGuestMode={isLiveGuest}
-                    onGuestSignIn={() => promptGuestSignIn(false)}
-                    onGuestExportAttempt={() => promptGuestSignIn(true)}
+                    onGuestSignIn={() =>
+                      openLoginPage({
+                        returnTarget: {
+                          kind: 'app-step',
+                          step: 'dashboard',
+                          activeNav: 'dashboard',
+                        },
+                      })
+                    }
+                    onGuestExportAttempt={() =>
+                      openLoginPage({
+                        featureName: 'downloads and exports',
+                        returnTarget: {
+                          kind: 'app-step',
+                          step: 'dashboard',
+                          activeNav: 'dashboard',
+                        },
+                      })
+                    }
                     historyMeta={activeHistoryMeta}
                     onOpenHistory={() => handleNavigate('history')}
                     onAnalyseNewFile={() => {
                       if (isLiveGuest) {
-                        promptGuestSignIn(true);
+                        openLoginPage({
+                          featureName: 'Upload',
+                          returnTarget: {
+                            kind: 'app-step',
+                            step: 'upload',
+                            activeNav: 'analyse',
+                            scrollId: 'section-upload',
+                          },
+                        });
                         return;
                       }
                       setUploadError(null);

@@ -20,6 +20,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   activeNav: NavTarget | null;
   onNavigate: (target: NavTarget, featureLabel?: string) => void;
+  onOpenLogin?: () => void;
   onSignOut?: () => void;
   isLocalMode: boolean;
   user: UserProfile | null;
@@ -45,6 +46,7 @@ export function Header({
   onToggleTheme,
   activeNav,
   onNavigate,
+  onOpenLogin,
   onSignOut,
   isLocalMode,
   user,
@@ -123,7 +125,16 @@ export function Header({
     onSignOut?.();
   };
 
+  const handleSignInClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    setMobileMenuOpen(false);
+    setUserMenuOpen(false);
+    onOpenLogin?.();
+  };
+
   const showLiveUser = !isLocalMode && user && user.mode === 'live';
+  const showSignInLink = !isLocalMode && !showLiveUser;
   const safeUserPhoto =
     showLiveUser && !avatarFailed && isSafeHttpsUrl(user.photo) ? user.photo : null;
   const userInitial = showLiveUser && user.name ? user.name.trim().charAt(0).toUpperCase() : 'U';
@@ -262,6 +273,16 @@ export function Header({
             </div>
           )}
 
+          {showSignInLink && (
+            <a
+              href="/login"
+              onClick={handleSignInClick}
+              className="hidden md:inline-flex items-center nav-pill-glass rounded-full h-11 px-3.5 lg:px-4 text-xs font-medium tracking-[0.02em] text-[var(--pill-fg)] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sign in
+            </a>
+          )}
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -371,6 +392,16 @@ export function Header({
                   Your history stays on this device
                 </p>
               </div>
+            )}
+            {showSignInLink && (
+              <a
+                href="/login"
+                onClick={handleSignInClick}
+                className="w-full min-h-[44px] h-12 px-5 rounded-full nav-pill-glass text-sm font-medium text-[var(--pill-fg)] flex items-center justify-between cursor-pointer"
+              >
+                <span>Sign in</span>
+                <span aria-hidden="true">→</span>
+              </a>
             )}
             <button
               type="button"
