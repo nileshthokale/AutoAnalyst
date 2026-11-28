@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NavTarget } from './Header';
 import { ScrollReveal } from './MotionPrimitives';
 
@@ -25,22 +25,75 @@ function getTimezoneLabel(): string {
 }
 
 /**
- * Editorial reference Footer modelled on matteosrr.webflow.io:
- * - Giant 'autoanalyst' wordmark spanning the container
- * - Live local-time clock updating every second
- * - © 2026 AutoAnalyst, small text links, and privacy note
+ * Isolated live local clock that only ticks when visible in the viewport,
+ * avoiding unnecessary Footer re-renders and main-thread work during initial page load.
  */
-export function Footer({ onNavigate }: FooterProps) {
+function FooterClock() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [clockText, setClockText] = useState<string>(() => formatLocalClock(new Date()));
   const [tzLabel] = useState<string>(() => getTimezoneLabel());
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const el = containerRef.current;
+    let timer: number | null = null;
+
+    const start = () => {
+      if (timer !== null) return;
       setClockText(formatLocalClock(new Date()));
-    }, 1000);
-    return () => window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        setClockText(formatLocalClock(new Date()));
+      }, 1000);
+    };
+
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    if (typeof IntersectionObserver !== 'undefined' && el) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          if (entries[0]?.isIntersecting) {
+            start();
+          } else {
+            stop();
+          }
+        },
+        { rootMargin: '80px 0px' }
+      );
+      io.observe(el);
+      return () => {
+        stop();
+        io.disconnect();
+      };
+    }
+
+    start();
+    return stop;
   }, []);
 
+  return (
+    <div ref={containerRef} className="md:col-span-4 flex flex-col gap-2">
+      <span className="meta-key mb-1">Local Time</span>
+      <div className="text-2xl md:text-xl lg:text-2xl xl:text-3xl font-light tracking-[-0.02em] text-[var(--band-display)] tabular-nums whitespace-nowrap">
+        {clockText}{' '}
+        <span className="text-xs tracking-[0.08em] uppercase text-[var(--band-muted)] ml-1">
+          {tzLabel}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Editorial Footer:
+ * - Giant 'autoanalyst' wordmark spanning the container
+ * - Live local-time clock updating when visible
+ * - © 2026 AutoAnalyst, small text links, and privacy note
+ */
+export function Footer({ onNavigate }: FooterProps) {
   return (
     <footer className="no-print band-contrast pt-14 md:pt-20 xl:pt-28 pb-8 sm:pb-10 xl:pb-12">
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
@@ -56,15 +109,7 @@ export function Footer({ onNavigate }: FooterProps) {
             </p>
           </div>
 
-          <div className="md:col-span-4 flex flex-col gap-2">
-            <span className="meta-key mb-1">Local Time</span>
-            <div className="text-2xl md:text-xl lg:text-2xl xl:text-3xl font-light tracking-[-0.02em] text-[var(--band-display)] tabular-nums whitespace-nowrap">
-              {clockText}{' '}
-              <span className="text-xs tracking-[0.08em] uppercase text-[var(--band-muted)] ml-1">
-                {tzLabel}
-              </span>
-            </div>
-          </div>
+          <FooterClock />
 
           <div className="md:col-span-3 flex flex-col items-start md:items-end gap-2 sm:gap-2.5 text-sm">
             <span className="meta-key mb-1">Navigate</span>

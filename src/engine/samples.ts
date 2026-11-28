@@ -513,3 +513,10 @@ export const SAMPLE_DATASETS: SampleDatasetInfo[] = [
     build: buildBankingSample,
   },
 ];
+
+export function buildSampleById(id: SampleDatasetInfo['id']): ParsedDataset {
+  if (id === 'ecommerce') return buildEcommerceSample();
+  if (id === 'food_delivery') return buildFoodDeliverySample();
+  return buildBankingSample();
+}
+

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 /**
  * Shared Swiss editorial ease-out curve (calm deceleration, never linear, never bouncy).
@@ -7,9 +7,14 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 export const EDITORIAL_EASE = [0.16, 1, 0.3, 1] as const;
 
 /**
- * Scroll-reveal viewport config: reveals once as an element enters the viewport and never re-animates.
+ * Scroll-reveal viewport config kept for lazy dashboard components using motion/react.
  */
 export const VIEWPORT_ONCE = { once: true, amount: 0.1 } as const;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 interface HeroLinesProps {
   lines: ReactNode[];
@@ -21,8 +26,7 @@ interface HeroLinesProps {
 }
 
 /**
- * Line-by-line masked display heading entrance on page load.
- * Keeps total hero sequence calm and under ~1.1s; renders immediately when reduced-motion is active.
+ * Line-by-line masked display heading entrance on page load using pure CSS animation.
  */
 export function HeroLines({
   lines,
@@ -32,29 +36,18 @@ export function HeroLines({
   baseDelay = 0.05,
   stagger = 0.09,
 }: HeroLinesProps) {
-  const prefersReduced = useReducedMotion();
   const Tag = as;
 
   return (
     <Tag id={id} className={className}>
       {lines.map((line, idx) => (
         <span key={idx} className="block overflow-hidden pb-[0.06em] -mb-[0.06em]">
-          <motion.span
-            className="block"
-            initial={prefersReduced ? false : { y: '100%', opacity: 0 }}
-            animate={{ y: '0%', opacity: 1 }}
-            transition={
-              prefersReduced
-                ? { duration: 0 }
-                : {
-                    duration: 0.62,
-                    delay: baseDelay + idx * stagger,
-                    ease: EDITORIAL_EASE,
-                  }
-            }
+          <span
+            className="block animate-hero-line"
+            style={{ animationDelay: `${(baseDelay + idx * stagger).toFixed(3)}s` }}
           >
             {line}
-          </motion.span>
+          </span>
         </span>
       ))}
     </Tag>
@@ -72,21 +65,15 @@ interface HeroBlockProps {
  * Immediate mount entrance for hero supporting copy, kickers, and CTAs sequenced after HeroLines.
  */
 export function HeroBlock({ children, className = '', delay = 0.24, y = 18 }: HeroBlockProps) {
-  const prefersReduced = useReducedMotion();
+  const style = {
+    animationDelay: `${delay.toFixed(3)}s`,
+    '--reveal-y': `${y}px`,
+  } as CSSProperties;
 
   return (
-    <motion.div
-      className={className}
-      initial={prefersReduced ? false : { opacity: 0, y }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={
-        prefersReduced
-          ? { duration: 0 }
-          : { duration: 0.56, delay, ease: EDITORIAL_EASE }
-      }
-    >
+    <div className={`animate-editorial-fade ${className}`} style={style}>
       {children}
-    </motion.div>
+    </div>
   );
 }
 
@@ -100,7 +87,7 @@ interface ScrollRevealProps {
 
 /**
  * Soft rise (~24px -> 0) + fade as elements enter the viewport while scrolling.
- * Compositor-only (transform + opacity). Animates once and stays revealed.
+ * Implemented with IntersectionObserver + compositor-only CSS transitions (zero motion/react cost).
  */
 export function ScrollReveal({
   children,
@@ -109,24 +96,81 @@ export function ScrollReveal({
   y = 24,
   as = 'div',
 }: ScrollRevealProps) {
-  const prefersReduced = useReducedMotion();
-  const Component =
-    as === 'article' ? motion.article : as === 'li' ? motion.li : motion.div;
+  const [revealed, setRevealed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return prefersReducedMotion() || typeof IntersectionObserver === 'undefined';
+  });
+  const ref = useRef<HTMLElement | null>(null);
 
-  if (prefersReduced) {
-    return <Component className={className}>{children}</Component>;
+  useEffect(() => {
+    if (revealed) return;
+    const node = ref.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setRevealed(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.05, rootMargin: '0px 0px -30px 0px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [revealed]);
+
+  const style: CSSProperties = {
+    opacity: revealed ? 1 : 0,
+    transform: revealed ? 'translate3d(0, 0, 0)' : `translate3d(0, ${y}px, 0)`,
+    transitionProperty: 'opacity, transform',
+    transitionDuration: '620ms',
+    transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    transitionDelay: delay ? `${Math.round(delay * 1000)}ms` : '0ms',
+  };
+
+  if (as === 'article') {
+    return (
+      <article
+        ref={(el) => {
+          ref.current = el;
+        }}
+        className={className}
+        style={style}
+      >
+        {children}
+      </article>
+    );
+  }
+
+  if (as === 'li') {
+    return (
+      <li
+        ref={(el) => {
+          ref.current = el;
+        }}
+        className={className}
+        style={style}
+      >
+        {children}
+      </li>
+    );
   }
 
   return (
-    <Component
+    <div
+      ref={(el) => {
+        ref.current = el;
+      }}
       className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={VIEWPORT_ONCE}
-      transition={{ duration: 0.62, delay, ease: EDITORIAL_EASE }}
+      style={style}
     >
       {children}
-    </Component>
+    </div>
   );
 }
 
@@ -137,30 +181,11 @@ interface AccordionPanelProps {
 }
 
 /**
- * Smooth height + opacity accordion container for expanders across the dashboard.
+ * Smooth opacity + subtle drop accordion container without heavy runtime animation code.
  */
 export function AccordionPanel({ isOpen, children, className = '' }: AccordionPanelProps) {
-  const prefersReduced = useReducedMotion();
-
-  return (
-    <AnimatePresence initial={false}>
-      {isOpen && (
-        <motion.div
-          initial={prefersReduced ? { opacity: 1 } : { height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={prefersReduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-          transition={
-            prefersReduced
-              ? { duration: 0 }
-              : { duration: 0.36, ease: EDITORIAL_EASE }
-          }
-          className={`overflow-hidden ${className}`}
-        >
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+  if (!isOpen) return null;
+  return <div className={`overflow-hidden animate-accordion-open ${className}`}>{children}</div>;
 }
 
 interface PlusToggleIconProps {
@@ -172,22 +197,18 @@ interface PlusToggleIconProps {
  * Minimal geometric monochrome '+' icon that smoothly rotates 45° into '×' when expanded.
  */
 export function PlusToggleIcon({ isOpen, className = '' }: PlusToggleIconProps) {
-  const prefersReduced = useReducedMotion();
-
   return (
-    <motion.svg
+    <svg
       viewBox="0 0 12 12"
+      width="12"
+      height="12"
       aria-hidden="true"
-      className={`w-3 h-3 shrink-0 ${className}`}
-      animate={{ rotate: isOpen ? 45 : 0 }}
-      transition={
-        prefersReduced
-          ? { duration: 0 }
-          : { duration: 0.32, ease: EDITORIAL_EASE }
-      }
+      className={`w-3 h-3 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        isOpen ? 'rotate-45' : 'rotate-0'
+      } ${className}`}
     >
       <line x1="6" y1="1" x2="6" y2="11" stroke="currentColor" strokeWidth="1.4" />
       <line x1="1" y1="6" x2="11" y2="6" stroke="currentColor" strokeWidth="1.4" />
-    </motion.svg>
+    </svg>
   );
 }

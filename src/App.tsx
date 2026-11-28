@@ -1,27 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { NavTarget, ThemeMode } from './components/Header';
-import { HowItWorksPage } from './components/HowItWorksPage';
-import { EDITORIAL_EASE, HeroBlock, HeroLines } from './components/MotionPrimitives';
+import { HeroBlock, HeroLines } from './components/MotionPrimitives';
 import { Preloader } from './components/Preloader';
-import { PrivacyPage } from './components/PrivacyPage';
-import { ProcessingScreen, PROCESSING_STAGES } from './components/ProcessingScreen';
-import { ReportView } from './components/ReportView';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
-import { runAutoAnalysis } from './engine/analyzer';
 import { detectLocalMode, isLocalHostname } from './engine/mode';
-import { FriendlyFileError, parseUploadedFile } from './engine/parsers';
-import { SAMPLE_DATASETS } from './engine/samples';
-import type { SampleDatasetInfo } from './engine/samples';
+import { SAMPLE_CATALOG } from './engine/sampleCatalog';
+import type { SampleDatasetMeta } from './engine/sampleCatalog';
 import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './engine/types';
+import { FriendlyFileError } from './engine/uploadLimits';
+
+// Lazy-loaded heavy routes & dashboard components (not included in initial landing bundle)
+const ReportView = lazy(() =>
+  import('./components/ReportView').then((m) => ({ default: m.ReportView }))
+);
+const ProcessingScreen = lazy(() =>
+  import('./components/ProcessingScreen').then((m) => ({ default: m.ProcessingScreen }))
+);
+const HowItWorksPage = lazy(() =>
+  import('./components/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage }))
+);
+const PrivacyPage = lazy(() =>
+  import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
+);
 
 type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works' | 'privacy';
 
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
 const LIVE_USER_STORAGE_KEY = 'autoanalyst-live-user';
+const PROCESSING_STAGE_COUNT = 6;
 
 const VALID_ROLES = new Set<UserProfile['role']>(['Student', 'Data Analyst', 'Business']);
 
@@ -92,6 +101,14 @@ function getGatedFeatureName(target: NavTarget, explicitLabel?: string): string 
   return 'this feature';
 }
 
+function LazyRouteFallback() {
+  return (
+    <main className="band-primary min-h-[70svh] flex items-center justify-center px-6 pt-28 pb-20">
+      <p className="meta-key">Loading workspace…</p>
+    </main>
+  );
+}
+
 export default function App() {
   // Mode decided by hostname: local/private-LAN addresses => Local mode; any public hostname => Live mode (sign-in mandatory)
   const [isLocalMode, setIsLocalMode] = useState<boolean>(() => detectLocalMode());
@@ -130,6 +147,15 @@ export default function App() {
   const themeTransitionTimerRef = useRef<number | null>(null);
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
+  const analyzerRef = useRef<typeof import('./engine/analyzer')['runAutoAnalysis'] | null>(null);
+
+  const loadAnalyzer = useCallback(async () => {
+    if (!analyzerRef.current) {
+      const mod = await import('./engine/analyzer');
+      analyzerRef.current = mod.runAutoAnalysis;
+    }
+    return analyzerRef.current;
+  }, []);
 
   const handlePreloaderComplete = useCallback(() => {
     setShowPreloader(false);
@@ -238,18 +264,6 @@ export default function App() {
     });
   };
 
-  const flushPendingScroll = () => {
-    const id = pendingScrollIdRef.current;
-    if (!id) return;
-    pendingScrollIdRef.current = null;
-    window.requestAnimationFrame(() => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
-  };
-
   const handleContinueWithoutSignIn = () => {
     if (!isLocalHostname()) return;
     clearProcessingTimer();
@@ -345,7 +359,7 @@ export default function App() {
     }
   };
 
-  const runAnalysisPipeline = (parsed: ParsedDataset) => {
+  const runAnalysisPipeline = async (parsed: ParsedDataset) => {
     if (!isLocalMode && (!user || user.mode === 'local')) {
       setStep('signin');
       setActiveNav('home');
@@ -361,9 +375,12 @@ export default function App() {
     setStep('processing');
     window.scrollTo({ top: 0, behavior: 'auto' });
 
-    // Compute real deterministic report immediately while stepping through the visual stages
+    // Preload ReportView chunk in parallel while the analysis engine computes
+    const reportChunkPromise = import('./components/ReportView');
+
     let computedReport: AnalysisReport;
     try {
+      const runAutoAnalysis = await loadAnalyzer();
       computedReport = runAutoAnalysis(parsed, {});
     } catch (err) {
       let msg: string;
@@ -387,13 +404,14 @@ export default function App() {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (prefersReduced) {
+      await reportChunkPromise;
       setReport(computedReport);
       setStep('dashboard');
       setActiveNav('dashboard');
       return;
     }
 
-    const totalStages = PROCESSING_STAGES.length;
+    const totalStages = PROCESSING_STAGE_COUNT;
     let stage = 0;
     const stepDelay = 650; // Minimum readable dwell time per stage (~3.9s across all 6 stages)
 
@@ -403,10 +421,12 @@ export default function App() {
         setProcessingStage(stage);
       } else {
         clearProcessingTimer();
-        setReport(computedReport);
-        setStep('dashboard');
-        setActiveNav('dashboard');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        reportChunkPromise.finally(() => {
+          setReport(computedReport);
+          setStep('dashboard');
+          setActiveNav('dashboard');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
       }
     }, stepDelay);
   };
@@ -414,8 +434,9 @@ export default function App() {
   const handleFileSelected = async (file: File) => {
     setUploadError(null);
     try {
+      const { parseUploadedFile } = await import('./engine/parsers');
       const parsed = await parseUploadedFile(file);
-      runAnalysisPipeline(parsed);
+      await runAnalysisPipeline(parsed);
     } catch (err) {
       let message: string;
       if (err instanceof FriendlyFileError) {
@@ -431,22 +452,25 @@ export default function App() {
     }
   };
 
-  const handleSampleSelected = (sample: SampleDatasetInfo) => {
+  const handleSampleSelected = async (sample: SampleDatasetMeta) => {
     setUploadError(null);
-    const parsed = sample.build();
-    runAnalysisPipeline(parsed);
+    const { buildSampleById } = await import('./engine/samples');
+    const parsed = buildSampleById(sample.id);
+    await runAnalysisPipeline(parsed);
   };
 
-  const handleOverrideColumn = (colName: string, newType: ColumnType | 'SKIP') => {
+  const handleOverrideColumn = async (colName: string, newType: ColumnType | 'SKIP') => {
     if (!dataset) return;
     const nextOverrides = { ...overrides, [colName]: newType };
     setOverrides(nextOverrides);
+    const runAutoAnalysis = await loadAnalyzer();
     setReport(runAutoAnalysis(dataset, nextOverrides));
   };
 
-  const handleResetOverrides = () => {
+  const handleResetOverrides = async () => {
     if (!dataset) return;
     setOverrides({});
+    const runAutoAnalysis = await loadAnalyzer();
     setReport(runAutoAnalysis(dataset, {}));
   };
 
@@ -465,68 +489,68 @@ export default function App() {
         : 'dashboard-empty'
       : effectiveStep;
 
+  const hasMountedRef = useRef(false);
+  useEffect(() => {
+    hasMountedRef.current = true;
+    const id = pendingScrollIdRef.current;
+    if (!id) return;
+    pendingScrollIdRef.current = null;
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  }, [screenKey]);
+
   const isFirstHomePreloader =
     showPreloader && (effectiveStep === 'upload' || effectiveStep === 'signin');
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col band-primary">
-        {isFirstHomePreloader && <Preloader onComplete={handlePreloaderComplete} />}
+    <div className="min-h-screen flex flex-col band-primary">
+      {isFirstHomePreloader && <Preloader onComplete={handlePreloaderComplete} />}
 
-        <Header
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          activeNav={activeNav}
-          onNavigate={handleNavigate}
-          onSignOut={handleSignOut}
-          isLocalMode={isLocalMode}
-          user={user}
-          hasActiveReport={report !== null}
-        />
+      <Header
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        activeNav={activeNav}
+        onNavigate={handleNavigate}
+        onSignOut={handleSignOut}
+        isLocalMode={isLocalMode}
+        user={user}
+        hasActiveReport={report !== null}
+      />
 
-        {/* Gated-action notice banner near the top — appears on signed-out clicks to gated features and auto-dismisses */}
-        <AnimatePresence>
-          {gatedToast && (
-            <motion.div
-              key="gated-toast"
-              role="status"
-              aria-live="polite"
-              initial={{ opacity: 0, y: -12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
-              className="no-print fixed top-[4.5rem] sm:top-[5rem] xl:top-[5.25rem] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[540px] px-1"
+      {/* Gated-action notice banner near the top — appears on signed-out clicks to gated features and auto-dismisses */}
+      {gatedToast && (
+        <div
+          key="gated-toast"
+          role="status"
+          aria-live="polite"
+          className="no-print fixed top-[4.5rem] sm:top-[5rem] xl:top-[5.25rem] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[540px] px-1 animate-toast-in"
+        >
+          <div className="nav-pill-glass rounded-[16px] sm:rounded-full px-4 sm:px-5 py-3 shadow-lg border border-[var(--pill-border)] flex items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm font-medium text-[var(--pill-fg)] leading-snug">
+              {gatedToast}
+            </p>
+            <button
+              type="button"
+              onClick={clearGatedToast}
+              aria-label="Dismiss notice"
+              className="shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-xs text-[var(--pill-muted)] hover:text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors cursor-pointer"
             >
-              <div className="nav-pill-glass rounded-[16px] sm:rounded-full px-4 sm:px-5 py-3 shadow-lg border border-[var(--pill-border)] flex items-center justify-between gap-3">
-                <p className="text-xs sm:text-sm font-medium text-[var(--pill-fg)] leading-snug">
-                  {gatedToast}
-                </p>
-                <button
-                  type="button"
-                  onClick={clearGatedToast}
-                  aria-label="Dismiss notice"
-                  className="shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-xs text-[var(--pill-muted)] hover:text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
-        <div className="flex-1">
-          <AnimatePresence mode="wait" onExitComplete={flushPendingScroll}>
-            <motion.div
-              key={screenKey}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
-            >
+      <div className="flex-1">
+        <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
               {effectiveStep === 'signin' && (
                 <SignInScreen
                   notice={signInNotice}
-                  heroAnimateDelay={isFirstHomePreloader ? 0.92 : 0.08}
+                  heroAnimateDelay={0.04}
                   highlightSignal={signInHighlightKey}
                   onOpenPrivacy={() => handleNavigate('privacy')}
                   onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
@@ -551,7 +575,7 @@ export default function App() {
                   errorMessage={uploadError}
                   onClearError={() => setUploadError(null)}
                   hasActiveReport={report !== null}
-                  heroAnimateDelay={isFirstHomePreloader ? 0.92 : 0.08}
+                  heroAnimateDelay={0.04}
                   onOpenDashboard={() => {
                     setStep('dashboard');
                     setActiveNav('dashboard');
@@ -561,33 +585,43 @@ export default function App() {
               )}
 
               {effectiveStep === 'how-it-works' && (
-                <HowItWorksPage
-                  onTrySampleData={() => handleNavigate('samples', 'Sample Data')}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <HowItWorksPage
+                    onTrySampleData={() => handleNavigate('samples', 'Sample Data')}
+                  />
+                </Suspense>
               )}
 
-              {effectiveStep === 'privacy' && <PrivacyPage />}
+              {effectiveStep === 'privacy' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <PrivacyPage />
+                </Suspense>
+              )}
 
               {effectiveStep === 'processing' && (
-                <ProcessingScreen
-                  fileName={processingFileName}
-                  activeStageIndex={processingStage}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <ProcessingScreen
+                    fileName={processingFileName}
+                    activeStageIndex={processingStage}
+                  />
+                </Suspense>
               )}
 
               {effectiveStep === 'dashboard' && report && (
-                <ReportView
-                  report={report}
-                  overrides={overrides}
-                  onOverrideColumn={handleOverrideColumn}
-                  onResetOverrides={handleResetOverrides}
-                  onAnalyseNewFile={() => {
-                    setUploadError(null);
-                    setStep('upload');
-                    setActiveNav('analyse');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <ReportView
+                    report={report}
+                    overrides={overrides}
+                    onOverrideColumn={handleOverrideColumn}
+                    onResetOverrides={handleResetOverrides}
+                    onAnalyseNewFile={() => {
+                      setUploadError(null);
+                      setStep('upload');
+                      setActiveNav('analyse');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                </Suspense>
               )}
 
               {effectiveStep === 'dashboard' && !report && (
@@ -615,7 +649,7 @@ export default function App() {
                           >
                             Upload a file →
                           </button>
-                          {SAMPLE_DATASETS.map((sample) => (
+                          {SAMPLE_CATALOG.map((sample) => (
                             <button
                               key={sample.id}
                               type="button"
@@ -631,12 +665,10 @@ export default function App() {
                   </section>
                 </main>
               )}
-            </motion.div>
-          </AnimatePresence>
         </div>
-
-        <Footer onNavigate={handleNavigate} />
       </div>
-    </MotionConfig>
+
+      <Footer onNavigate={handleNavigate} />
+    </div>
   );
 }

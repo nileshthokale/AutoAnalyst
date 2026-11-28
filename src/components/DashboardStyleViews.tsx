@@ -6,7 +6,6 @@ import type {
   DashboardSectionKey,
   DashboardStyle,
 } from '../engine/dashboardPrefs';
-import { downloadHtmlReport } from '../engine/exporter';
 import { formatIndianNumber, formatMeasure, formatPercent } from '../engine/formatters';
 import { ALL_COLUMN_TYPES } from '../engine/types';
 import type { AnalysisReport, ChartSpec, ColumnType } from '../engine/types';
@@ -1126,7 +1125,10 @@ export function PresentDashboardView({
             />
             <button
               type="button"
-              onClick={() => downloadHtmlReport(report, prefs)}
+              onClick={async () => {
+                const { downloadHtmlReport } = await import('../engine/htmlExporter');
+                downloadHtmlReport(report, prefs);
+              }}
               className="hidden sm:inline-flex items-center h-11 px-4 rounded-full bg-[#1A1A22] border border-[#F7F3EA]/16 text-xs text-[#F7F3EA] hover:bg-[#24242E] whitespace-nowrap cursor-pointer"
             >
               Export HTML

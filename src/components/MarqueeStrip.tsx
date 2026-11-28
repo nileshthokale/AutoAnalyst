@@ -49,9 +49,10 @@ function MarqueeSequence({ suffix, hidden }: { suffix: string; hidden?: boolean 
 
 /**
  * Autonomous slowly-scrolling editorial marquee strip (~62px/s):
- * - Seamless loop across duplicated sequences driven by requestAnimationFrame
- * - Pauses cleanly on intentional pointer hover and resumes on leave
- * - Stops ONLY when the user genuinely has prefers-reduced-motion: reduce enabled
+ * - Defers startup until browser idle / post-first-paint to protect initial TBT
+ * - Only ticks requestAnimationFrame while intersecting the viewport
+ * - Reserves explicit min-height so CLS remains 0
+ * - Stops when prefers-reduced-motion: reduce is active
  */
 export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
   const [prefersReduced, setPrefersReduced] = useState<boolean>(() => {
@@ -59,11 +60,13 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const firstSeqRef = useRef<HTMLDivElement | null>(null);
   const offsetRef = useRef<number>(0);
   const seqWidthRef = useRef<number>(0);
   const isHoveredRef = useRef<boolean>(false);
+  const isInViewRef = useRef<boolean>(false);
 
   // Sync with live OS/browser prefers-reduced-motion changes
   useEffect(() => {
@@ -75,7 +78,7 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Measure one sequence width and drive continuous smooth transform loop
+  // Defer marquee measurement + rAF until idle and run only while visible in viewport
   useEffect(() => {
     if (prefersReduced) {
       if (trackRef.current) {
@@ -84,6 +87,12 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
       return;
     }
 
+    let cancelled = false;
+    let rafId = 0;
+    let ro: ResizeObserver | null = null;
+    let io: IntersectionObserver | null = null;
+    let lastNow = 0;
+
     const measure = () => {
       if (firstSeqRef.current) {
         const w = firstSeqRef.current.getBoundingClientRect().width;
@@ -91,51 +100,101 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
       }
     };
 
-    measure();
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && firstSeqRef.current) {
-      ro = new ResizeObserver(measure);
-      ro.observe(firstSeqRef.current);
-    }
-
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      document.fonts.ready.then(measure).catch(() => {});
-    }
-
-    let rafId = 0;
-    let lastNow = performance.now();
-
-    const advance = () => {
-      const now = performance.now();
-      const dtSec = Math.min(2, Math.max(0, (now - lastNow) / 1000));
+    const tick = (now: number) => {
+      if (cancelled || !isInViewRef.current) {
+        rafId = 0;
+        return;
+      }
+      if (lastNow === 0) lastNow = now;
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastNow) / 1000));
       lastNow = now;
 
-      if (dtSec <= 0 || isHoveredRef.current) return;
-
-      const seqW = seqWidthRef.current || firstSeqRef.current?.getBoundingClientRect().width || 0;
-      if (seqW <= 0) return;
-
-      seqWidthRef.current = seqW;
-      offsetRef.current = (offsetRef.current + MARQUEE_SPEED_PX_PER_SEC * dtSec) % seqW;
-      if (trackRef.current) {
-        trackRef.current.style.transform = `translate3d(-${offsetRef.current.toFixed(2)}px, 0, 0)`;
+      if (dtSec > 0 && !isHoveredRef.current) {
+        const seqW = seqWidthRef.current || firstSeqRef.current?.getBoundingClientRect().width || 0;
+        if (seqW > 0) {
+          seqWidthRef.current = seqW;
+          offsetRef.current = (offsetRef.current + MARQUEE_SPEED_PX_PER_SEC * dtSec) % seqW;
+          if (trackRef.current) {
+            trackRef.current.style.transform = `translate3d(-${offsetRef.current.toFixed(2)}px, 0, 0)`;
+          }
+        }
       }
-    };
 
-    const tick = () => {
-      advance();
       rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    // Heartbeat fallback ensures smooth ~62px/s progress even if rAF is throttled
-    const fallbackTimer = window.setInterval(advance, 120);
+    const startLoop = () => {
+      if (cancelled || rafId !== 0 || !isInViewRef.current) return;
+      lastNow = performance.now();
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const setup = () => {
+      if (cancelled) return;
+      measure();
+
+      if (typeof ResizeObserver !== 'undefined' && firstSeqRef.current) {
+        ro = new ResizeObserver(measure);
+        ro.observe(firstSeqRef.current);
+      }
+
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        document.fonts.ready.then(measure).catch(() => {});
+      }
+
+      if (typeof IntersectionObserver !== 'undefined' && containerRef.current) {
+        io = new IntersectionObserver(
+          (entries) => {
+            const visible = Boolean(entries[0]?.isIntersecting);
+            isInViewRef.current = visible;
+            if (visible) {
+              measure();
+              startLoop();
+            } else {
+              stopLoop();
+            }
+          },
+          { rootMargin: '120px 0px' }
+        );
+        io.observe(containerRef.current);
+      } else {
+        isInViewRef.current = true;
+        startLoop();
+      }
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(setup, { timeout: 650 });
+    } else {
+      timeoutId = window.setTimeout(setup, 450);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearInterval(fallbackTimer);
+      cancelled = true;
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      stopLoop();
       ro?.disconnect();
+      io?.disconnect();
     };
   }, [prefersReduced]);
 
@@ -143,7 +202,7 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
     return (
       <div
         aria-label="Analytics questions and supported industries"
-        className={`no-print border-y border-[var(--line-hairline)] bg-[var(--band-bg)] py-5 sm:py-6 overflow-hidden ${className}`}
+        className={`no-print border-y border-[var(--line-hairline)] bg-[var(--band-bg)] py-5 sm:py-6 min-h-[68px] sm:min-h-[84px] flex items-center overflow-hidden ${className}`}
       >
         <div className="max-w-[1280px] mx-auto px-4 sm:px-10 flex flex-wrap items-center justify-center gap-y-2">
           {ITEMS.map((item, idx) => (
@@ -171,6 +230,7 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
 
   return (
     <div
+      ref={containerRef}
       aria-label="Analytics questions and supported industries"
       onPointerMove={(e) => {
         if (e.pointerType === 'mouse') isHoveredRef.current = true;
@@ -178,7 +238,7 @@ export function MarqueeStrip({ className = '' }: MarqueeStripProps) {
       onPointerLeave={() => {
         isHoveredRef.current = false;
       }}
-      className={`no-print marquee-container overflow-hidden border-y border-[var(--line-hairline)] bg-[var(--band-bg)] py-5 sm:py-7 ${className}`}
+      className={`no-print marquee-container overflow-hidden border-y border-[var(--line-hairline)] bg-[var(--band-bg)] py-5 sm:py-7 min-h-[68px] sm:min-h-[84px] flex items-center ${className}`}
     >
       <div ref={trackRef} className="marquee-track" data-marquee-track="true">
         <div ref={firstSeqRef} className="shrink-0 flex items-center">

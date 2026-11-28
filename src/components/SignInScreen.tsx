@@ -4,6 +4,7 @@ import type { UserProfile } from '../engine/types';
 import { AuroraHero } from './AuroraHero';
 import { MarqueeStrip } from './MarqueeStrip';
 import { ScrollReveal } from './MotionPrimitives';
+import { SeoLandingContent } from './SeoLandingContent';
 
 interface SignInScreenProps {
   onComplete: (profile: UserProfile) => void;
@@ -190,7 +191,7 @@ export function SignInScreen({
                 className="mt-6 sm:mt-8 w-full h-14 px-6 rounded-full btn-invert-solid text-sm font-medium flex items-center justify-between cursor-pointer group"
               >
                 <span className="inline-flex items-center gap-3">
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg className="w-4 h-4 shrink-0" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                     <path
                       fill="currentColor"
                       d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65zM12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.4v3.1A12 12 0 0 0 12 24zM5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.57H1.4a12 12 0 0 0 0 10.86l3.99-3.1zM12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.4 6.57l3.99 3.1A7.17 7.17 0 0 1 12 4.75z"
@@ -370,6 +371,9 @@ export function SignInScreen({
           </ScrollReveal>
         </div>
       </section>
+
+      {/* 5. SEO Product Guide, Use Cases, Honest Comparison & FAQ */}
+      <SeoLandingContent />
     </main>
   );
 }

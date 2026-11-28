@@ -1,16 +1,16 @@
 import { useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import { formatIndianNumber } from '../engine/formatters';
-import { MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_MB } from '../engine/parsers';
-import { SAMPLE_DATASETS } from '../engine/samples';
-import type { SampleDatasetInfo } from '../engine/samples';
+import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
+import type { SampleDatasetMeta } from '../engine/sampleCatalog';
+import { MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_MB } from '../engine/uploadLimits';
 import { AuroraHero } from './AuroraHero';
 import { MarqueeStrip } from './MarqueeStrip';
-import { EDITORIAL_EASE, ScrollReveal } from './MotionPrimitives';
+import { ScrollReveal } from './MotionPrimitives';
+import { SeoLandingContent } from './SeoLandingContent';
 
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
-  onSampleSelected: (sample: SampleDatasetInfo) => void;
+  onSampleSelected: (sample: SampleDatasetMeta) => void;
   errorMessage: string | null;
   onClearError: () => void;
   hasActiveReport?: boolean;
@@ -118,12 +118,9 @@ export function UploadScreen({
 
           {/* Friendly error block */}
           {errorMessage && (
-            <motion.div
+            <div
               role="alert"
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.34, ease: EDITORIAL_EASE }}
-              className="mt-8 sm:mt-12 p-5 sm:p-8 rounded-[20px] atmospheric-panel flex flex-col sm:flex-row sm:items-start justify-between gap-4 sm:gap-6"
+              className="mt-8 sm:mt-12 p-5 sm:p-8 rounded-[20px] atmospheric-panel flex flex-col sm:flex-row sm:items-start justify-between gap-4 sm:gap-6 animate-toast-in"
             >
               <div>
                 <p className="meta-key text-[#C5C0B5]">File error</p>
@@ -138,7 +135,7 @@ export function UploadScreen({
               >
                 Dismiss
               </button>
-            </motion.div>
+            </div>
           )}
 
           {/* Rounded 24px Visual Aurora Drag-and-Drop Panel */}
@@ -227,7 +224,7 @@ export function UploadScreen({
           </ScrollReveal>
 
           <div className="mt-10 md:mt-16 xl:mt-24 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 xl:gap-8 items-stretch">
-            {SAMPLE_DATASETS.map((sample, idx) => (
+            {SAMPLE_CATALOG.map((sample, idx) => (
               <ScrollReveal key={sample.id} delay={idx * 0.08} className="flex">
                 <button
                   type="button"
@@ -313,6 +310,9 @@ export function UploadScreen({
           </ScrollReveal>
         </div>
       </section>
+
+      {/* 6. SEO Product Guide, Use Cases, Honest Comparison & FAQ */}
+      <SeoLandingContent />
     </main>
   );
 }

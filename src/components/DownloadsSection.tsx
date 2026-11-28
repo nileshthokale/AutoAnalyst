@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { DashboardPreferences } from '../engine/dashboardPrefs';
-import {
-  downloadAllBundle,
-  downloadCleanedCsv,
-  downloadCleanedExcel,
-  downloadHtmlReport,
-} from '../engine/exporter';
 import type { AnalysisReport } from '../engine/types';
 import { EDITORIAL_EASE, ScrollReveal } from './MotionPrimitives';
 
@@ -53,7 +47,8 @@ export function DownloadsSection({
     }, 5000);
   };
 
-  const handlePowerBi = () => {
+  const handlePowerBi = async () => {
+    const { downloadCleanedExcel } = await import('../engine/excelExporter');
     const filename = downloadCleanedExcel(report);
     showFeedback(
       'powerbi',
@@ -62,12 +57,14 @@ export function DownloadsSection({
     );
   };
 
-  const handleCsv = () => {
+  const handleCsv = async () => {
+    const { downloadCleanedCsv } = await import('../engine/htmlExporter');
     const filename = downloadCleanedCsv(report);
     showFeedback('csv', 'Cleaned CSV download started', filename);
   };
 
-  const handleHtml = () => {
+  const handleHtml = async () => {
+    const { downloadHtmlReport } = await import('../engine/htmlExporter');
     const filename = downloadHtmlReport(report, dashboardPrefs);
     const styleName = dashboardPrefs
       ? `${dashboardPrefs.style.charAt(0).toUpperCase()}${dashboardPrefs.style.slice(1)} HTML report`
@@ -83,6 +80,7 @@ export function DownloadsSection({
   const handleBundle = async () => {
     setIsZipping(true);
     try {
+      const { downloadAllBundle } = await import('../engine/zipExporter');
       const filename = await downloadAllBundle(report);
       showFeedback(
         'zip',

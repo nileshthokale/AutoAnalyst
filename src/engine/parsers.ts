@@ -1,16 +1,12 @@
-import * as XLSX from 'xlsx';
 import type { ParsedDataset, RawRow, SamplingInfo } from './types';
+import {
+  FriendlyFileError,
+  MAX_ANALYSIS_ROWS,
+  MAX_FILE_SIZE_BYTES,
+  MAX_FILE_SIZE_MB,
+} from './uploadLimits';
 
-export const MAX_FILE_SIZE_MB = 50;
-export const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
-export const MAX_ANALYSIS_ROWS = 15_000;
-
-export class FriendlyFileError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'FriendlyFileError';
-  }
-}
+export { FriendlyFileError, MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB };
 
 /**
  * Deterministically select up to `maxRows` evenly spaced items across the full dataset
@@ -429,10 +425,14 @@ function decodeXmlEntities(str: string): string {
 }
 
 /**
- * Parse Excel (.xlsx / .xls) ArrayBuffer using SheetJS.
+ * Parse Excel (.xlsx / .xls) ArrayBuffer using SheetJS (lazy-loaded on demand).
  */
-export function parseExcelBuffer(buffer: ArrayBuffer, fileName = 'data.xlsx'): ParsedDataset {
-  let workbook: XLSX.WorkBook;
+export async function parseExcelBuffer(
+  buffer: ArrayBuffer,
+  fileName = 'data.xlsx'
+): Promise<ParsedDataset> {
+  const XLSX = await import('xlsx');
+  let workbook: import('xlsx').WorkBook;
   try {
     workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
   } catch {
