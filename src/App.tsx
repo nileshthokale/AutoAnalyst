@@ -315,16 +315,20 @@ export default function App() {
       return;
     }
 
-    // Live mode before sign-in: Home is public; gated workspace links show clear notice, scroll to sign-in, and highlight it
+    // Live mode before sign-in: Home (including Contact) is public; gated workspace links show clear notice, scroll to sign-in, and highlight it
     if (!isLocalMode && (!user || user.mode === 'local')) {
       const changingStep = step !== 'signin';
       setStep('signin');
       setActiveNav('home');
-      if (target === 'home') {
+      if (target === 'home' || target === 'contact') {
         clearGatedToast();
-        pendingScrollIdRef.current = null;
         setSignInNotice(null);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (target === 'contact') {
+          scrollToElement('section-contact', changingStep);
+        } else {
+          pendingScrollIdRef.current = null;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       } else {
         const label = getGatedFeatureName(target, featureLabel);
         const message = `Please sign in to use ${label} — it is free and takes 10 seconds.`;
@@ -338,7 +342,7 @@ export default function App() {
 
     clearGatedToast();
     setSignInNotice(null);
-    setActiveNav(target);
+    setActiveNav(target === 'contact' ? 'home' : target);
 
     if (target === 'dashboard') {
       pendingScrollIdRef.current = null;
@@ -356,6 +360,8 @@ export default function App() {
       scrollToElement('section-upload', changingStep);
     } else if (target === 'samples') {
       scrollToElement('section-samples', changingStep);
+    } else if (target === 'contact') {
+      scrollToElement('section-contact', changingStep);
     }
   };
 

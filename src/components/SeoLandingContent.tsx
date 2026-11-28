@@ -204,11 +204,121 @@ export function SeoLandingContent() {
         </div>
       </section>
 
-      {/* 5. Frequently Asked Questions (8 exact questions matching FAQPage JSON-LD word-for-word) */}
+      {/* 5. Meet the maker — Contact & Freelance Services */}
+      <section
+        id="section-contact"
+        aria-labelledby="heading-contact"
+        className="band-contrast py-16 md:py-24 xl:py-32 scroll-mt-16"
+      >
+        <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+            <ScrollReveal className="lg:col-span-5">
+              <p className="meta-key mb-4">Meet The Maker</p>
+              <h2 id="heading-contact" className="type-section">
+                Built by a real person — reach me directly
+              </h2>
+
+              <div className="mt-8 flex items-center gap-4 sm:gap-5">
+                <div
+                  aria-hidden="true"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)] font-serif-display text-2xl sm:text-3xl flex items-center justify-center shrink-0 select-none"
+                >
+                  N
+                </div>
+                <div className="min-w-0">
+                  <p className="font-serif-display text-2xl sm:text-3xl text-[var(--band-display)]">
+                    Nilesh Thokale
+                  </p>
+                  <p className="mt-1.5 text-xs sm:text-sm leading-relaxed text-[var(--band-secondary)]">
+                    Computer Science graduate · M.Sc. Data Science student · Developer of AutoAnalyst
+                  </p>
+                </div>
+              </div>
+            </ScrollReveal>
+
+            <ScrollReveal
+              delay={0.06}
+              className="lg:col-span-7 rounded-[24px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-6 sm:p-8 xl:p-10"
+            >
+              <p className="text-[15px] sm:text-base xl:text-lg leading-relaxed text-[var(--band-secondary)]">
+                I built AutoAnalyst because data work in real businesses still means hours of
+                cleaning messy spreadsheets before anyone sees an answer. This tool does that work
+                in one automatic run — every number computed, nothing guessed. I also take on
+                freelance data projects: cleaning and analysing business data, building dashboards
+                and reports like the ones you see here, and custom data tools for shops, clinics,
+                distributors and small teams.
+              </p>
+
+              <div className="mt-7 pt-6 border-t border-[var(--line-hairline)]">
+                <p className="meta-key mb-4">Services</p>
+                <ul className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 text-sm leading-relaxed text-[var(--band-fg)]">
+                  <li className="pt-3 border-t border-[var(--line-hairline)]">
+                    Data cleaning &amp; analysis for your business files
+                  </li>
+                  <li className="pt-3 border-t border-[var(--line-hairline)]">
+                    Custom dashboards &amp; manager reports
+                  </li>
+                  <li className="pt-3 border-t border-[var(--line-hairline)]">
+                    Power BI-ready datasets &amp; reports
+                  </li>
+                </ul>
+              </div>
+
+              <div className="mt-7 pt-6 border-t border-[var(--line-hairline)]">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
+                  <a
+                    href="https://www.linkedin.com/in/nileshthokale/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-12 px-6 rounded-full btn-invert-solid text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <span>LinkedIn</span>
+                    <span className="sr-only"> — Nilesh Thokale (opens in a new tab)</span>
+                    <span aria-hidden="true" className="text-xs opacity-80">
+                      ↗
+                    </span>
+                  </a>
+                  <a
+                    href="https://nileshthokale.vercel.app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-12 px-6 rounded-full border border-[var(--band-fg)]/35 bg-transparent text-[var(--band-fg)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] hover:border-[var(--band-inv-bg)] transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <span>My Portfolio</span>
+                    <span className="sr-only"> — Nilesh Thokale (opens in a new tab)</span>
+                    <span aria-hidden="true" className="text-xs opacity-80">
+                      ↗
+                    </span>
+                  </a>
+                  <a
+                    href="https://github.com/nileshthokale"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-12 px-6 rounded-full border border-[var(--band-fg)]/35 bg-transparent text-[var(--band-fg)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] hover:border-[var(--band-inv-bg)] transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <span>GitHub</span>
+                    <span className="sr-only"> — Nilesh Thokale (opens in a new tab)</span>
+                    <span aria-hidden="true" className="text-xs opacity-80">
+                      ↗
+                    </span>
+                  </a>
+                </div>
+
+                <p className="mt-4 text-xs sm:text-sm text-[var(--band-muted)] leading-relaxed">
+                  For freelance projects, message me on LinkedIn or through my portfolio — I usually
+                  reply within a day.
+                </p>
+              </div>
+            </ScrollReveal>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Frequently Asked Questions (8 exact questions matching FAQPage JSON-LD word-for-word) */}
       <section
         id="section-faq"
         aria-labelledby="heading-faq"
-        className="band-primary pb-16 md:pb-24 xl:pb-32 pt-4"
+        className="band-primary py-16 md:py-24 xl:py-32"
       >
         <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">

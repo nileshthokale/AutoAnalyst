@@ -149,6 +149,13 @@ export function Footer({ onNavigate }: FooterProps) {
               >
                 Privacy
               </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('contact')}
+                className="link-slide min-h-[44px] xl:min-h-0 hover:text-[var(--band-fg)] cursor-pointer"
+              >
+                Contact
+              </button>
             </div>
           </div>
         </ScrollReveal>
@@ -163,9 +170,10 @@ export function Footer({ onNavigate }: FooterProps) {
           </div>
         </ScrollReveal>
 
-        {/* Bottom hairline copyright + privacy note */}
-        <div className="pt-5 sm:pt-6 border-t border-[var(--line-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 text-xs text-[var(--band-muted)]">
+        {/* Bottom hairline copyright + maker attribution + privacy note */}
+        <div className="pt-5 sm:pt-6 border-t border-[var(--line-hairline)] flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-4 text-xs text-[var(--band-muted)]">
           <span>© 2026 AutoAnalyst</span>
+          <span>AutoAnalyst is built and maintained by Nilesh Thokale.</span>
           <span>Processed privately in your browser</span>
         </div>
       </div>
