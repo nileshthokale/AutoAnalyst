@@ -42,10 +42,6 @@ export async function handleResendOtp(
 
   const resendApiKey =
     deps && 'resendApiKey' in deps ? deps.resendApiKey : getResendApiKey();
-  if (!resendApiKey) {
-    res.status(500).json({ ok: false });
-    return;
-  }
 
   const body = parseJsonBody(req.body);
   const email = body ? normalizeEmail(body.email) : null;
@@ -105,15 +101,17 @@ export async function handleResendOtp(
 
       const sent = await sendOtpEmail(resendApiKey, email, plainCode, deps?.fetchImpl);
       if (!sent) {
-        res.status(500).json({ ok: false });
-        return;
+        // eslint-disable-next-line no-console
+        console.error('[auth/resend-otp] OTP email not delivered (best-effort)');
       }
 
       logSecurityEvent('otp_sent', { email, ip, action: 'resend' });
     }
 
     res.status(200).json({ ok: true, cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/resend-otp] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

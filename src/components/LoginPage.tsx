@@ -66,6 +66,9 @@ export function LoginPage({
   // Forgot password view state
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState(
+    'If an account exists for that email, a reset link is on its way. It expires in 1 hour.'
+  );
 
   // Shared error / busy / Google state
   const [error, setError] = useState<string | null>(null);
@@ -328,7 +331,9 @@ export function LoginPage({
       if (res.status === 429 || data.error === 'rate-limited') {
         const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
         setError(
-          `Please wait ${waitSecs} seconds before requesting another verification code.`
+          waitSecs <= 60
+            ? 'Please wait for the 60-second cooldown before requesting another code.'
+            : 'Too many verification codes requested. Please try again later.'
         );
         return;
       }
@@ -396,31 +401,17 @@ export function LoginPage({
       }
 
       if (res.status === 403 || data.error === 'not-verified') {
+        const cooldown = Math.max(
+          1,
+          Number((data as { cooldownSeconds?: number }).cooldownSeconds) || 60
+        );
         setVerifyEmail(trimmedEmail);
         setOtpCode('');
         setResendStatus(null);
         setError(null);
         setVerifyInfo('This account is not verified yet — we just sent you a fresh code.');
-        setResendCooldown(60);
+        setResendCooldown(cooldown);
         setCardView('verify-otp');
-        void fetch('/api/resend-otp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: trimmedEmail }),
-        })
-          .then(async (resendRes) => {
-            const resendData = (await resendRes.json().catch(() => ({}))) as {
-              cooldownSeconds?: number;
-              retryAfterSeconds?: number;
-            };
-            const secs = Number(resendData.retryAfterSeconds ?? resendData.cooldownSeconds);
-            if (Number.isFinite(secs) && secs > 0) {
-              setResendCooldown(Math.ceil(secs));
-            }
-          })
-          .catch(() => {
-            // Best-effort resend; user can also tap Resend code after countdown
-          });
         return;
       }
 
@@ -529,7 +520,11 @@ export function LoginPage({
       } else if (res.status === 429 || data.error === 'rate-limited') {
         const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
         setResendCooldown(waitSecs);
-        setError(`Please wait ${waitSecs} seconds before requesting another code.`);
+        setError(
+          waitSecs <= 60
+            ? 'Please wait for the 60-second cooldown before requesting another code.'
+            : 'Too many verification code requests. Please try again later.'
+        );
       } else {
         setError('We could not send a new code right now. Please try again in a moment.');
       }
@@ -561,7 +556,16 @@ export function LoginPage({
         body: JSON.stringify({ email: trimmedEmail }),
       });
 
-      if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+      };
+
+      if (res.ok && data.ok) {
+        setForgotMessage(
+          data.message ||
+            'If an account exists for that email, a reset link is on its way. It expires in 1 hour.'
+        );
         setForgotSent(true);
       } else {
         setError('We could not send a reset link right now. Please try again in a moment.');
@@ -833,8 +837,7 @@ export function LoginPage({
                       data-testid="forgot-sent-status"
                       className="p-4 rounded-[12px] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] text-[var(--band-fg)] text-sm leading-relaxed"
                     >
-                      If an account exists for that email, a reset link is on its way. It expires
-                      in 1 hour.
+                      {forgotMessage}
                     </div>
                     <button
                       type="button"

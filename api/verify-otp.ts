@@ -4,12 +4,12 @@ import {
   ensureUsersSchema,
   getClientIp,
   getDatabaseUrl,
-  getSessionSecret,
   logSecurityEvent,
   normalizeEmail,
   normalizeRole,
   OTP_MAX_ATTEMPTS,
   parseJsonBody,
+  resolveSessionSecret,
   sha256Hex,
   signSessionToken,
   timingSafeEqualHex,
@@ -33,9 +33,7 @@ export async function handleVerifyOtp(
     sql = createSqlClient(databaseUrl);
   }
 
-  const sessionSecret =
-    deps && 'sessionSecret' in deps ? deps.sessionSecret : getSessionSecret();
-  if (!sessionSecret) {
+  if (deps && 'sessionSecret' in deps && !deps.sessionSecret) {
     res.status(500).json({ ok: false });
     return;
   }
@@ -58,6 +56,10 @@ export async function handleVerifyOtp(
 
   try {
     await ensureUsersSchema(sql);
+    const sessionSecret =
+      deps && 'sessionSecret' in deps && deps.sessionSecret
+        ? deps.sessionSecret
+        : await resolveSessionSecret(sql);
 
     const rows = await sql`
       SELECT id, name, email, role, otp_hash, otp_expires, otp_attempts
@@ -155,7 +157,9 @@ export async function handleVerifyOtp(
       token: session.token,
       expiresAt: session.expiresAt,
     });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/verify-otp] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

@@ -4,8 +4,8 @@ import {
   ensureUsersSchema,
   extractBearerToken,
   getDatabaseUrl,
-  getSessionSecret,
   normalizeRole,
+  resolveSessionSecret,
   verifySessionToken,
 } from './_lib/auth.js';
 import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
@@ -27,9 +27,7 @@ export async function handleSession(
     sql = createSqlClient(databaseUrl);
   }
 
-  const sessionSecret =
-    deps && 'sessionSecret' in deps ? deps.sessionSecret : getSessionSecret();
-  if (!sessionSecret) {
+  if (deps && 'sessionSecret' in deps && !deps.sessionSecret) {
     res.status(500).json({ ok: false });
     return;
   }
@@ -40,15 +38,19 @@ export async function handleSession(
     return;
   }
 
-  const nowSeconds = Math.floor((deps?.nowMs ?? Date.now)() / 1000);
-  const payload = verifySessionToken(token, sessionSecret, nowSeconds);
-  if (!payload) {
-    res.status(401).json({ ok: false, error: 'unauthorized' });
-    return;
-  }
-
   try {
     await ensureUsersSchema(sql);
+    const sessionSecret =
+      deps && 'sessionSecret' in deps && deps.sessionSecret
+        ? deps.sessionSecret
+        : await resolveSessionSecret(sql);
+
+    const nowSeconds = Math.floor((deps?.nowMs ?? Date.now)() / 1000);
+    const payload = verifySessionToken(token, sessionSecret, nowSeconds);
+    if (!payload) {
+      res.status(401).json({ ok: false, error: 'unauthorized' });
+      return;
+    }
 
     const rows = await sql`
       SELECT id, name, email, role, provider, email_verified
@@ -85,7 +87,9 @@ export async function handleSession(
         provider: payload.provider,
       },
     });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/session] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

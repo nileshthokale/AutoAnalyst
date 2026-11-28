@@ -10,6 +10,7 @@ import { handleReset } from './reset.js';
 import { handleRegister } from './register.js';
 import { handleSession } from './session.js';
 import {
+  FORGOT_GENERIC_MESSAGE,
   RESEND_ENDPOINT,
   RESEND_FROM,
   RESET_URL_BASE,
@@ -82,6 +83,7 @@ function createMockDb(initialRows: Partial<MockUserRow>[] = []) {
   }));
 
   const rateLimits: MockRateLimitRow[] = [];
+  const authSecrets = new Map<string, string>();
 
   const sql: SqlExecutor = async (strings, ...values) => {
     const text = strings.join(' ').replace(/\s+/g, ' ').trim();
@@ -92,9 +94,23 @@ function createMockDb(initialRows: Partial<MockUserRow>[] = []) {
       text.startsWith('DELETE FROM users a') ||
       text.startsWith('CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx') ||
       text.startsWith('CREATE TABLE IF NOT EXISTS rate_limits') ||
-      text.startsWith('CREATE INDEX IF NOT EXISTS rate_limits_expires_idx')
+      text.startsWith('CREATE INDEX IF NOT EXISTS rate_limits_expires_idx') ||
+      text.startsWith('CREATE TABLE IF NOT EXISTS auth_secrets')
     ) {
       return [];
+    }
+
+    if (text.startsWith('INSERT INTO auth_secrets')) {
+      const [val] = values as [string];
+      if (!authSecrets.has('session_secret')) {
+        authSecrets.set('session_secret', val);
+      }
+      return [];
+    }
+
+    if (text.startsWith('SELECT value FROM auth_secrets')) {
+      const val = authSecrets.get('session_secret');
+      return val ? [{ value: val }] : [];
     }
 
     if (text.startsWith('UPDATE users SET email = lower(btrim(email))')) {
@@ -306,14 +322,19 @@ function createMockDb(initialRows: Partial<MockUserRow>[] = []) {
       return [];
     }
 
-    // Resend OTP update
-    if (text.includes('SET otp_hash =') && text.includes('otp_expires =') && text.includes('otp_attempts = 0')) {
+    // Resend OTP & unverified login fresh OTP update
+    if (text.includes('otp_hash =') && text.includes('otp_expires =') && text.includes('otp_attempts = 0')) {
       const [otp_hash, otp_expires, id] = values as [string, string, number];
       const existing = rows.find((r) => r.id === id);
       if (existing) {
         existing.otp_hash = otp_hash;
         existing.otp_expires = otp_expires;
         existing.otp_attempts = 0;
+        if (text.includes('failed_login_attempts = 0')) {
+          existing.failed_login_attempts = 0;
+          existing.login_locked_until = null;
+          existing.last_seen = new Date().toISOString();
+        }
       }
       return [];
     }
@@ -995,3 +1016,161 @@ test('OTP hourly limits (5/email/hr and 10/IP/hr) and Google single-row upsert w
     'hybrid@example.com'
   );
 });
+
+test('Best-effort Resend email: Resend HTTP failure, network throw, or missing RESEND_API_KEY never blocks signup, resend, unverified login, or uniform forgot response', async () => {
+  const hash = await bcrypt.hash('UserPass123!', 10);
+  const db = createMockDb([
+    {
+      name: 'Existing Verified',
+      email: 'verified.existing@example.com',
+      role: 'Data Analyst',
+      provider: 'email',
+      password_hash: hash,
+      email_verified: true,
+    },
+    {
+      name: 'Existing Unverified',
+      email: 'unverified.existing@example.com',
+      role: 'Student',
+      provider: 'email',
+      password_hash: hash,
+      email_verified: false,
+      failed_login_attempts: 2,
+    },
+  ]);
+
+  const failingFetch: FetchLike = async () => ({
+    ok: false,
+    status: 403,
+    text: async () => 'validation_error: testing email restriction',
+  });
+  const throwingFetch: FetchLike = async () => {
+    throw new Error('ECONNRESET');
+  };
+  let now = Date.UTC(2026, 10, 28, 15, 0, 0);
+  const nowMs = () => now;
+
+  // (a) Signup with Resend 403 -> STILL stores row + OTP and reaches verification view (200)
+  {
+    const mock = createMockRes();
+    await handleSignup(
+      postReq({
+        name: 'Undeliverable Test',
+        email: 'undeliverable@nonexistent.invalid',
+        password: 'StrongPassword123!',
+        role: 'Business',
+      }),
+      mock.res,
+      {
+        sql: db.sql,
+        resendApiKey: 're_test',
+        fetchImpl: failingFetch,
+        generateOtp: () => '246810',
+        nowMs,
+      }
+    );
+    assert.equal(mock.getStatus(), 200);
+    assert.deepEqual(mock.getBody(), {
+      ok: true,
+      pendingVerification: true,
+      cooldownSeconds: 60,
+    });
+    const row = db.rows.find((r) => r.email === 'undeliverable@nonexistent.invalid');
+    assert.ok(row);
+    assert.equal(row.otp_hash, sha256Hex('246810'));
+  }
+
+  // (b) Resend OTP after 60s when Resend throws -> STILL updates OTP and returns 200 cooldownSeconds: 60
+  {
+    now += 61 * 1000;
+    const mock = createMockRes();
+    await handleResendOtp(postReq({ email: 'undeliverable@nonexistent.invalid' }), mock.res, {
+      sql: db.sql,
+      resendApiKey: null,
+      fetchImpl: throwingFetch,
+      generateOtp: () => '135790',
+      nowMs,
+    });
+    assert.equal(mock.getStatus(), 200);
+    assert.deepEqual(mock.getBody(), { ok: true, cooldownSeconds: 60 });
+    const row = db.rows.find((r) => r.email === 'undeliverable@nonexistent.invalid')!;
+    assert.equal(row.otp_hash, sha256Hex('135790'));
+  }
+
+  // (c) Login with right password on unverified existing account while Resend fails -> stores fresh OTP, resets failure counter, returns 403 not-verified
+  {
+    const mock = createMockRes();
+    await handleLogin(
+      postReq({ email: 'unverified.existing@example.com', password: 'UserPass123!' }),
+      mock.res,
+      {
+        sql: db.sql,
+        resendApiKey: 're_test',
+        fetchImpl: failingFetch,
+        generateOtp: () => '987654',
+        nowMs,
+      }
+    );
+    assert.equal(mock.getStatus(), 403);
+    assert.deepEqual(mock.getBody(), { ok: false, error: 'not-verified', cooldownSeconds: 60 });
+    const row = db.rows.find((r) => r.email === 'unverified.existing@example.com')!;
+    assert.equal(row.otp_hash, sha256Hex('987654'));
+    assert.equal(row.failed_login_attempts, 0);
+  }
+
+  // (d) Login on existing verified account using Neon-persisted resolveSessionSecret (no env SESSION_SECRET) succeeds!
+  {
+    const loginOk = createMockRes();
+    await handleLogin(
+      postReq({ email: 'verified.existing@example.com', password: 'UserPass123!' }),
+      loginOk.res,
+      { sql: db.sql, nowMs }
+    );
+    assert.equal(loginOk.getStatus(), 200);
+    assert.equal(loginOk.getBody().ok, true);
+    const token = String(loginOk.getBody().token);
+
+    const sessionCheck = createMockRes();
+    await handleSession(
+      {
+        method: 'GET',
+        headers: { host: 'autooanalyst.vercel.app', authorization: `Bearer ${token}` },
+      },
+      sessionCheck.res,
+      { sql: db.sql, nowMs }
+    );
+    assert.equal(sessionCheck.getStatus(), 200);
+    assert.equal(
+      (sessionCheck.getBody().user as { email: string }).email,
+      'verified.existing@example.com'
+    );
+  }
+
+  // (e) Forgot password returns byte-identical 200 response for existing (even when Resend throws) vs non-existing
+  {
+    const existingForgot = createMockRes();
+    await handleForgot(postReq({ email: 'verified.existing@example.com' }), existingForgot.res, {
+      sql: db.sql,
+      resendApiKey: 're_test',
+      fetchImpl: throwingFetch,
+      nowMs,
+    });
+
+    const missingForgot = createMockRes();
+    await handleForgot(postReq({ email: 'unknown.person@example.com' }), missingForgot.res, {
+      sql: db.sql,
+      resendApiKey: null,
+      fetchImpl: throwingFetch,
+      nowMs,
+    });
+
+    assert.equal(existingForgot.getStatus(), 200);
+    assert.equal(missingForgot.getStatus(), 200);
+    assert.deepEqual(existingForgot.getBody(), { ok: true, message: FORGOT_GENERIC_MESSAGE });
+    assert.equal(
+      JSON.stringify(existingForgot.getBody()),
+      JSON.stringify(missingForgot.getBody())
+    );
+  }
+});
+

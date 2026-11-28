@@ -4,10 +4,10 @@ import {
   ensureUsersSchema,
   getClientIp,
   getDatabaseUrl,
-  getSessionSecret,
   logSecurityEvent,
   normalizeRole,
   parseJsonBody,
+  resolveSessionSecret,
   signSessionToken,
   verifyGoogleIdTokenServer,
 } from './_lib/auth.js';
@@ -36,9 +36,7 @@ export async function handleRegister(
     sql = createSqlClient(databaseUrl);
   }
 
-  const sessionSecret =
-    deps && 'sessionSecret' in deps ? deps.sessionSecret : getSessionSecret();
-  if (!sessionSecret) {
+  if (deps && 'sessionSecret' in deps && !deps.sessionSecret) {
     res.status(500).json({ ok: false });
     return;
   }
@@ -67,6 +65,10 @@ export async function handleRegister(
 
   try {
     await ensureUsersSchema(sql);
+    const sessionSecret =
+      deps && 'sessionSecret' in deps && deps.sessionSecret
+        ? deps.sessionSecret
+        : await resolveSessionSecret(sql);
 
     const existingRows = await sql`
       SELECT id, email, provider
@@ -125,7 +127,9 @@ export async function handleRegister(
       token: session.token,
       expiresAt: session.expiresAt,
     });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/register] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

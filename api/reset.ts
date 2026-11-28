@@ -90,7 +90,9 @@ export async function handleReset(
     });
 
     res.status(200).json({ ok: true });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/reset] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

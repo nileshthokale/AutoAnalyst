@@ -45,10 +45,6 @@ export async function handleSignup(
 
   const resendApiKey =
     deps && 'resendApiKey' in deps ? deps.resendApiKey : getResendApiKey();
-  if (!resendApiKey) {
-    res.status(500).json({ ok: false });
-    return;
-  }
 
   const body = parseJsonBody(req.body);
   if (!body) {
@@ -168,8 +164,8 @@ export async function handleSignup(
 
     const sent = await sendOtpEmail(resendApiKey, email, plainCode, deps?.fetchImpl);
     if (!sent) {
-      res.status(500).json({ ok: false });
-      return;
+      // eslint-disable-next-line no-console
+      console.error('[auth/signup] OTP email not delivered; continuing to verification view');
     }
 
     logSecurityEvent('signup', { email, ip });
@@ -180,7 +176,9 @@ export async function handleSignup(
       pendingVerification: true,
       cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
     });
-  } catch {
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/signup] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }

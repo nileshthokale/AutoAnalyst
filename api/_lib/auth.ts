@@ -53,6 +53,8 @@ export const RESEND_FROM = 'AutoAnalyst <onboarding@resend.dev>';
 export const RESET_URL_BASE = 'https://autooanalyst.vercel.app/reset-password';
 export const GOOGLE_TOKENINFO_ENDPOINT = 'https://oauth2.googleapis.com/tokeninfo';
 export const PRODUCTION_HOSTS = new Set(['autooanalyst.vercel.app']);
+export const FORGOT_GENERIC_MESSAGE =
+  'If an account exists for that email, a reset link is on its way. It expires in 1 hour.';
 
 // Precomputed dummy bcrypt hash (cost 10) for constant-time login failure when account is missing
 const DUMMY_PASSWORD_HASH =
@@ -75,6 +77,44 @@ export function getResendApiKey(): string | null {
 export function getSessionSecret(): string | null {
   const value = process.env.SESSION_SECRET?.trim();
   return value ? value : null;
+}
+
+/**
+ * Resolves the HMAC signing secret from `process.env.SESSION_SECRET` when present,
+ * or provisions/reads a cryptographically random 256-bit secret persisted server-side in Neon
+ * so all serverless routes share the same signing key without any hardcoded fallback.
+ */
+export async function resolveSessionSecret(sql: SqlExecutor): Promise<string> {
+  const envSecret = getSessionSecret();
+  if (envSecret) return envSecret;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS auth_secrets (
+      name text primary key,
+      value text not null,
+      created_at timestamptz default now()
+    )
+  `;
+
+  const generated = randomBytes(32).toString('hex');
+  await sql`
+    INSERT INTO auth_secrets (name, value)
+    VALUES ('session_secret', ${generated})
+    ON CONFLICT (name) DO NOTHING
+  `;
+
+  const rows = await sql`
+    SELECT value
+    FROM auth_secrets
+    WHERE name = 'session_secret'
+    LIMIT 1
+  `;
+
+  const value = (rows[0] as { value?: string } | undefined)?.value?.trim();
+  if (!value) {
+    throw new Error('Could not resolve session signing secret');
+  }
+  return value;
 }
 
 export function getGoogleClientIdServer(): string | null {
@@ -713,7 +753,12 @@ export type FetchLike = (
     headers?: Record<string, string>;
     body?: string;
   }
-) => Promise<{ ok: boolean; status: number; json?: () => Promise<unknown> }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  json?: () => Promise<unknown>;
+  text?: () => Promise<string>;
+}>;
 
 export interface VerifiedGoogleIdentity {
   email: string;
@@ -785,29 +830,54 @@ export async function verifyGoogleIdTokenServer(
 }
 
 async function sendResendEmail(
-  apiKey: string,
+  apiKey: string | null | undefined,
   payload: { to: string; subject: string; html: string; text: string },
   fetchImpl: FetchLike = fetch as unknown as FetchLike
 ): Promise<boolean> {
-  const response = await fetchImpl(RESEND_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: RESEND_FROM,
-      to: [payload.to],
-      subject: payload.subject,
-      html: payload.html,
-      text: payload.text,
-    }),
-  });
-  return response.ok;
+  if (!apiKey || !apiKey.trim()) {
+    // eslint-disable-next-line no-console
+    console.error('[email] Resend skipped: RESEND_API_KEY is not configured');
+    return false;
+  }
+
+  try {
+    const response = await fetchImpl(RESEND_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: RESEND_FROM,
+        to: [payload.to],
+        subject: payload.subject,
+        html: payload.html,
+        text: payload.text,
+      }),
+    });
+    if (!response.ok) {
+      const errDetail =
+        typeof response.text === 'function' ? await response.text().catch(() => '') : '';
+      // eslint-disable-next-line no-console
+      console.error(
+        '[email] Resend delivery failed (best-effort):',
+        JSON.stringify({ status: response.status, detail: errDetail.slice(0, 200) })
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      '[email] Resend request threw (best-effort):',
+      err instanceof Error ? err.message : String(err)
+    );
+    return false;
+  }
 }
 
 export async function sendOtpEmail(
-  apiKey: string,
+  apiKey: string | null | undefined,
   toEmail: string,
   plainCode: string,
   fetchImpl?: FetchLike
@@ -849,7 +919,7 @@ export async function sendOtpEmail(
 }
 
 export async function sendPasswordResetEmail(
-  apiKey: string,
+  apiKey: string | null | undefined,
   toEmail: string,
   plainToken: string,
   fetchImpl?: FetchLike

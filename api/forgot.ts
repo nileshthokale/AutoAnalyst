@@ -3,6 +3,7 @@ import {
   createSqlClient,
   enforcePostSecurity,
   ensureUsersSchema,
+  FORGOT_GENERIC_MESSAGE,
   FORGOT_MAX_PER_IP_EMAIL_PER_HOUR,
   generateResetToken,
   getClientIp,
@@ -43,16 +44,12 @@ export async function handleForgot(
 
   const resendApiKey =
     deps && 'resendApiKey' in deps ? deps.resendApiKey : getResendApiKey();
-  if (!resendApiKey) {
-    res.status(500).json({ ok: false });
-    return;
-  }
 
   const body = parseJsonBody(req.body);
   const email = body ? normalizeEmail(body.email) : null;
 
   if (!email) {
-    res.status(200).json({ ok: true });
+    res.status(200).json({ ok: true, message: FORGOT_GENERIC_MESSAGE });
     return;
   }
 
@@ -72,7 +69,7 @@ export async function handleForgot(
     if (!rateCheck.allowed) {
       logSecurityEvent('rate_limit_blocked', { email, ip, action: 'forgot' });
       // Return the exact same generic success response without leaking email existence
-      res.status(200).json({ ok: true });
+      res.status(200).json({ ok: true, message: FORGOT_GENERIC_MESSAGE });
       return;
     }
 
@@ -102,15 +99,17 @@ export async function handleForgot(
 
       const sent = await sendPasswordResetEmail(resendApiKey, email, plainToken, deps?.fetchImpl);
       if (!sent) {
-        res.status(500).json({ ok: false });
-        return;
+        // eslint-disable-next-line no-console
+        console.error('[auth/forgot] Password reset email not delivered (best-effort)');
       }
 
       logSecurityEvent('password_reset_requested', { email, ip });
     }
 
-    res.status(200).json({ ok: true });
-  } catch {
+    res.status(200).json({ ok: true, message: FORGOT_GENERIC_MESSAGE });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[auth/forgot] error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ ok: false });
   }
 }
