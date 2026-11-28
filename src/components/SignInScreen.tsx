@@ -8,6 +8,7 @@ interface SignInScreenProps {
   onComplete: (profile: UserProfile) => void;
   notice?: string | null;
   heroAnimateDelay?: number;
+  onOpenPrivacy?: () => void;
 }
 
 const ROLES: UserProfile['role'][] = ['Student', 'Data Analyst', 'Business'];
@@ -37,6 +38,7 @@ export function SignInScreen({
   onComplete,
   notice,
   heroAnimateDelay = 0.08,
+  onOpenPrivacy,
 }: SignInScreenProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -102,6 +104,18 @@ export function SignInScreen({
                 <p>No setup, no formulas, no manual column mapping.</p>
                 <p className="text-sm xl:text-xs text-[#9E9990]">
                   Your uploaded files stay inside your browser and are never stored.
+                  {onOpenPrivacy && (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={onOpenPrivacy}
+                        className="link-slide text-[#F7F3EA] hover:opacity-80 cursor-pointer ml-1"
+                      >
+                        Privacy
+                      </button>
+                    </>
+                  )}
                 </p>
               </div>
             </ScrollReveal>

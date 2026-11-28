@@ -6,18 +6,19 @@ import type { NavTarget, ThemeMode } from './components/Header';
 import { HowItWorksPage } from './components/HowItWorksPage';
 import { EDITORIAL_EASE, HeroBlock, HeroLines } from './components/MotionPrimitives';
 import { Preloader } from './components/Preloader';
+import { PrivacyPage } from './components/PrivacyPage';
 import { ProcessingScreen, PROCESSING_STAGES } from './components/ProcessingScreen';
 import { ReportView } from './components/ReportView';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { runAutoAnalysis } from './engine/analyzer';
-import { detectLocalMode, getModeOverride } from './engine/mode';
+import { detectLocalMode, isLocalHostname } from './engine/mode';
 import { FriendlyFileError, parseUploadedFile } from './engine/parsers';
 import { SAMPLE_DATASETS } from './engine/samples';
 import type { SampleDatasetInfo } from './engine/samples';
 import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './engine/types';
 
-type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works';
+type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works' | 'privacy';
 
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
 
@@ -29,9 +30,8 @@ function getInitialTheme(): ThemeMode {
 }
 
 export default function App() {
-  // Single automatic mode check at app start: localhost / 127.0.0.1 / ::1 (or ?mode=local) => Local mode; public host (or ?mode=live) => Live mode
+  // Mode decided by hostname: localhost / 127.0.0.1 / ::1 => Local mode; any public hostname => Live mode (sign-in mandatory)
   const [isLocalMode] = useState<boolean>(() => detectLocalMode());
-  const [modeOverride] = useState<'local' | 'live' | null>(() => getModeOverride());
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [step, setStep] = useState<AppStep>(() => (detectLocalMode() ? 'upload' : 'signin'));
@@ -92,6 +92,24 @@ export default function App() {
     }
   }, [theme]);
 
+  // Force-redirect guard: on any non-localhost hostname, never permit local-mode state or unauthenticated workspace access
+  useEffect(() => {
+    if (!isLocalHostname()) {
+      if (user?.mode === 'local') {
+        setUser(null);
+      }
+      if (
+        (!user || user.mode === 'local') &&
+        step !== 'signin' &&
+        step !== 'how-it-works' &&
+        step !== 'privacy'
+      ) {
+        setStep('signin');
+        setActiveNav('home');
+      }
+    }
+  }, [user, step]);
+
   const toggleTheme = () => {
     const root = document.documentElement;
     const prefersReduced =
@@ -145,17 +163,17 @@ export default function App() {
     clearProcessingTimer();
     setActiveNav(target);
 
-    // Dedicated full How It Works page — accessible in both Local and Live modes (even before sign-in)
-    if (target === 'how-it-works') {
+    // Dedicated full How It Works and Privacy pages — accessible in both Local and Live modes (even before sign-in)
+    if (target === 'how-it-works' || target === 'privacy') {
       pendingScrollIdRef.current = null;
       setSignInNotice(null);
-      setStep('how-it-works');
+      setStep(target);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
     // Live mode before sign-in: guide workspace links to Sign-in form
-    if (!isLocalMode && !user) {
+    if (!isLocalMode && (!user || user.mode === 'local')) {
       const changingStep = step !== 'signin';
       setStep('signin');
       if (target === 'home') {
@@ -191,6 +209,11 @@ export default function App() {
   };
 
   const runAnalysisPipeline = (parsed: ParsedDataset) => {
+    if (!isLocalMode && (!user || user.mode === 'local')) {
+      setStep('signin');
+      setActiveNav('home');
+      return;
+    }
     clearProcessingTimer();
     pendingScrollIdRef.current = null;
     setUploadError(null);
@@ -290,14 +313,23 @@ export default function App() {
     setReport(runAutoAnalysis(dataset, {}));
   };
 
+  const effectiveStep: AppStep =
+    !isLocalMode &&
+    (!user || user.mode === 'local') &&
+    step !== 'how-it-works' &&
+    step !== 'privacy'
+      ? 'signin'
+      : step;
+
   const screenKey =
-    step === 'dashboard'
+    effectiveStep === 'dashboard'
       ? report
         ? `dashboard-${report.id}`
         : 'dashboard-empty'
-      : step;
+      : effectiveStep;
 
-  const isFirstHomePreloader = showPreloader && (step === 'upload' || step === 'signin');
+  const isFirstHomePreloader =
+    showPreloader && (effectiveStep === 'upload' || effectiveStep === 'signin');
 
   return (
     <MotionConfig reducedMotion="user">
@@ -323,10 +355,11 @@ export default function App() {
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
             >
-              {step === 'signin' && (
+              {effectiveStep === 'signin' && (
                 <SignInScreen
                   notice={signInNotice}
                   heroAnimateDelay={isFirstHomePreloader ? 0.92 : 0.08}
+                  onOpenPrivacy={() => handleNavigate('privacy')}
                   onComplete={(profile) => {
                     setUser(profile);
                     setSignInNotice(null);
@@ -338,7 +371,7 @@ export default function App() {
                 />
               )}
 
-              {step === 'upload' && (
+              {effectiveStep === 'upload' && (
                 <UploadScreen
                   onFileSelected={handleFileSelected}
                   onSampleSelected={handleSampleSelected}
@@ -354,20 +387,22 @@ export default function App() {
                 />
               )}
 
-              {step === 'how-it-works' && (
+              {effectiveStep === 'how-it-works' && (
                 <HowItWorksPage
                   onTrySampleData={() => handleNavigate('analyse')}
                 />
               )}
 
-              {step === 'processing' && (
+              {effectiveStep === 'privacy' && <PrivacyPage />}
+
+              {effectiveStep === 'processing' && (
                 <ProcessingScreen
                   fileName={processingFileName}
                   activeStageIndex={processingStage}
                 />
               )}
 
-              {step === 'dashboard' && report && (
+              {effectiveStep === 'dashboard' && report && (
                 <ReportView
                   report={report}
                   overrides={overrides}
@@ -382,7 +417,7 @@ export default function App() {
                 />
               )}
 
-              {step === 'dashboard' && !report && (
+              {effectiveStep === 'dashboard' && !report && (
                 <main>
                   <section className="band-primary pt-24 sm:pt-40 pb-16 sm:pb-36">
                     <div className="max-w-[1280px] mx-auto px-4 sm:px-10">
@@ -427,11 +462,7 @@ export default function App() {
           </AnimatePresence>
         </div>
 
-        <Footer
-          isLocalMode={isLocalMode}
-          modeOverride={modeOverride}
-          onNavigate={handleNavigate}
-        />
+        <Footer onNavigate={handleNavigate} />
       </div>
     </MotionConfig>
   );

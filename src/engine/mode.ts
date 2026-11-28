@@ -1,19 +1,16 @@
 /**
- * Automatically detects whether AutoAnalyst is running locally or on a hosted public domain.
- * - `?mode=local` forces local mode (developer/preview override)
- * - `?mode=live` forces live mode (developer/preview override)
- * - localhost, 127.0.0.1, ::1 => LOCAL mode (no login)
- * - Any other hostname => LIVE mode (sign-in first)
+ * Decides whether AutoAnalyst runs in LOCAL mode (downloaded repo on the user's machine)
+ * or LIVE mode (public hosted website requiring sign-in).
+ *
+ * Rules:
+ * - Non-localhost hostnames (including autooanalyst.vercel.app and any public domain):
+ *   ALWAYS LIVE mode (sign-in required). Any `?mode=` query parameter is completely ignored.
+ * - Localhost hostnames (`localhost`, `127.0.0.1`, `::1`, `[::1]`):
+ *   LOCAL mode by default (no sign-in). `?mode=live` works on localhost only for developer testing.
  */
-export function detectLocalMode(
-  hostname: string = typeof window !== 'undefined' ? window.location.hostname : '',
-  search: string = typeof window !== 'undefined' ? window.location.search : ''
+export function isLocalHostname(
+  hostname: string = typeof window !== 'undefined' ? window.location.hostname : ''
 ): boolean {
-  const params = new URLSearchParams(search);
-  const override = params.get('mode')?.trim().toLowerCase();
-  if (override === 'local') return true;
-  if (override === 'live') return false;
-
   const normalizedHost = hostname.trim().toLowerCase();
   return (
     normalizedHost === 'localhost' ||
@@ -23,11 +20,19 @@ export function detectLocalMode(
   );
 }
 
-export function getModeOverride(
+export function detectLocalMode(
+  hostname: string = typeof window !== 'undefined' ? window.location.hostname : '',
   search: string = typeof window !== 'undefined' ? window.location.search : ''
-): 'local' | 'live' | null {
+): boolean {
+  // Public / non-localhost hostnames are ALWAYS live mode — never honour query overrides
+  if (!isLocalHostname(hostname)) {
+    return false;
+  }
+
+  // On localhost only, allow ?mode=live for developer testing
   const params = new URLSearchParams(search);
   const override = params.get('mode')?.trim().toLowerCase();
-  if (override === 'local' || override === 'live') return override;
-  return null;
+  if (override === 'live') return false;
+
+  return true;
 }

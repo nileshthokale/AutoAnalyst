@@ -3,8 +3,6 @@ import type { NavTarget } from './Header';
 import { ScrollReveal } from './MotionPrimitives';
 
 interface FooterProps {
-  isLocalMode: boolean;
-  modeOverride: 'local' | 'live' | null;
   onNavigate: (target: NavTarget) => void;
 }
 
@@ -30,9 +28,9 @@ function getTimezoneLabel(): string {
  * Editorial reference Footer modelled on matteosrr.webflow.io:
  * - Giant 'autoanalyst' wordmark spanning the container
  * - Live local-time clock updating every second
- * - © 2026 AutoAnalyst, small text links, privacy note, and developer local-mode preview link
+ * - © 2026 AutoAnalyst, small text links, and privacy note
  */
-export function Footer({ isLocalMode, modeOverride, onNavigate }: FooterProps) {
+export function Footer({ onNavigate }: FooterProps) {
   const [clockText, setClockText] = useState<string>(() => formatLocalClock(new Date()));
   const [tzLabel] = useState<string>(() => getTimezoneLabel());
 
@@ -99,6 +97,13 @@ export function Footer({ isLocalMode, modeOverride, onNavigate }: FooterProps) {
               >
                 How It Works
               </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('privacy')}
+                className="link-slide min-h-[44px] xl:min-h-0 hover:text-[var(--band-fg)] cursor-pointer"
+              >
+                Privacy
+              </button>
             </div>
           </div>
         </ScrollReveal>
@@ -113,28 +118,10 @@ export function Footer({ isLocalMode, modeOverride, onNavigate }: FooterProps) {
           </div>
         </ScrollReveal>
 
-        {/* Bottom hairline copyright + developer local preview link */}
+        {/* Bottom hairline copyright + privacy note */}
         <div className="pt-5 sm:pt-6 border-t border-[var(--line-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 text-xs text-[var(--band-muted)]">
           <span>© 2026 AutoAnalyst</span>
-
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <span>Processed privately in your browser</span>
-            {!isLocalMode ? (
-              <a
-                href="?mode=local"
-                className="link-slide min-h-[44px] xl:min-h-0 text-[var(--band-secondary)] hover:text-[var(--band-fg)] whitespace-nowrap"
-              >
-                Preview local version
-              </a>
-            ) : modeOverride === 'local' ? (
-              <a
-                href="?mode=live"
-                className="link-slide min-h-[44px] xl:min-h-0 text-[var(--band-secondary)] hover:text-[var(--band-fg)] whitespace-nowrap"
-              >
-                Back to live version
-              </a>
-            ) : null}
-          </div>
+          <span>Processed privately in your browser</span>
         </div>
       </div>
     </footer>

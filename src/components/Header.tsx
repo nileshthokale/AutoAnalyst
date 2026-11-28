@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { UserProfile } from '../engine/types';
 
 export type ThemeMode = 'light' | 'dark';
-export type NavTarget = 'home' | 'dashboard' | 'analyse' | 'samples' | 'how-it-works';
+export type NavTarget = 'home' | 'dashboard' | 'analyse' | 'samples' | 'how-it-works' | 'privacy';
 
 interface HeaderProps {
   theme: ThemeMode;

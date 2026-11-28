@@ -408,17 +408,24 @@ test('Fix 7: Weather time-series uses non-sales wording and averages temperature
   }
 });
 
-test('Auto mode detection routes localhost to Local mode, public hosts to Live mode, and honours ?mode overrides', () => {
+test('Auto mode detection routes localhost to Local mode, public hosts strictly to Live mode, and ignores ?mode=local on non-localhost', () => {
   assert.equal(detectLocalMode('localhost', ''), true);
   assert.equal(detectLocalMode('127.0.0.1', ''), true);
   assert.equal(detectLocalMode('::1', ''), true);
-  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', ''), false);
-  assert.equal(detectLocalMode('autoanalyst.example.com', ''), false);
+  assert.equal(detectLocalMode('[::1]', ''), true);
 
-  // URL overrides
-  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', '?mode=local'), true);
+  // Public / non-localhost domains are ALWAYS Live mode, even if ?mode=local is appended
+  assert.equal(detectLocalMode('autooanalyst.vercel.app', ''), false);
+  assert.equal(detectLocalMode('autooanalyst.vercel.app', '?mode=local'), false);
+  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', ''), false);
+  assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', '?mode=local'), false);
+  assert.equal(detectLocalMode('autoanalyst.example.com', ''), false);
+  assert.equal(detectLocalMode('autoanalyst.example.com', '?mode=local'), false);
+
+  // ?mode=live remains available on localhost only for developer testing
   assert.equal(detectLocalMode('localhost', '?mode=live'), false);
   assert.equal(detectLocalMode('127.0.0.1', '?mode=live'), false);
+  assert.equal(detectLocalMode('localhost', '?mode=local'), true);
 });
 
 test('Dashboard exposes primaryMetric, anomalyAlerts, topCorrelations, and Power BI .xlsx export', () => {
