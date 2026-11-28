@@ -18,7 +18,7 @@ export type NavTarget =
 interface HeaderProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
-  activeNav: NavTarget;
+  activeNav: NavTarget | null;
   onNavigate: (target: NavTarget, featureLabel?: string) => void;
   onSignOut?: () => void;
   isLocalMode: boolean;

@@ -12,13 +12,15 @@ export type PublicPageRoute =
   | { kind: 'app' }
   | { kind: 'tool'; toolId: MiniToolId }
   | { kind: 'guides-index' }
-  | { kind: 'guide'; slug: GuideSlug };
+  | { kind: 'guide'; slug: GuideSlug }
+  | { kind: 'not-found'; pathname: string };
 
 export interface PageSeoMeta {
   title: string;
   description: string;
   canonicalPath: string;
   ogType: 'website' | 'article';
+  robots?: string;
 }
 
 const SITE_ORIGIN = 'https://autooanalyst.vercel.app';
@@ -29,6 +31,15 @@ export const HOME_SEO_META: PageSeoMeta = {
     'Free online data analysis tool. Upload a CSV or Excel file and get automatic cleaning, charts, insights and a manager-ready dashboard. No coding. Files never leave your device.',
   canonicalPath: '/',
   ogType: 'website',
+};
+
+export const NOT_FOUND_SEO_META: PageSeoMeta = {
+  title: 'Page not found — AutoAnalyst',
+  description:
+    'This page does not exist on AutoAnalyst. Your data and history remain safe in this browser.',
+  canonicalPath: '/',
+  ogType: 'website',
+  robots: 'noindex, nofollow',
 };
 
 export const MINI_TOOL_META: Record<MiniToolId, PageSeoMeta> = {
@@ -95,6 +106,9 @@ export function normalizePathname(pathname: string): string {
 export function parsePublicRoute(pathname: string): PublicPageRoute {
   const norm = normalizePathname(pathname);
 
+  if (norm === '/' || norm === '/index.html') {
+    return { kind: 'app' };
+  }
   if (norm === '/tools/histogram-maker') {
     return { kind: 'tool', toolId: 'histogram-maker' };
   }
@@ -116,13 +130,14 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
   if (norm === '/guides/what-is-exploratory-data-analysis') {
     return { kind: 'guide', slug: 'what-is-exploratory-data-analysis' };
   }
-  return { kind: 'app' };
+  return { kind: 'not-found', pathname: norm };
 }
 
 export function getSeoMetaForRoute(route: PublicPageRoute): PageSeoMeta {
   if (route.kind === 'tool') return MINI_TOOL_META[route.toolId];
   if (route.kind === 'guides-index') return GUIDES_INDEX_META;
   if (route.kind === 'guide') return GUIDE_PAGE_META[route.slug];
+  if (route.kind === 'not-found') return NOT_FOUND_SEO_META;
   return HOME_SEO_META;
 }
 
@@ -137,14 +152,17 @@ function setMetaTag(attr: 'name' | 'property', key: string, content: string): vo
 }
 
 /**
- * Synchronizes document title, meta description, canonical URL, Open Graph, and Twitter Card tags
- * for the active SPA route.
+ * Synchronizes document title, meta description, robots, canonical URL, Open Graph,
+ * and Twitter Card tags for the active SPA route.
  */
 export function applyDocumentSeo(meta: PageSeoMeta): void {
   if (typeof document === 'undefined') return;
 
+  const isNoIndex = Boolean(meta.robots?.includes('noindex'));
+
   document.title = meta.title;
   setMetaTag('name', 'description', meta.description);
+  setMetaTag('name', 'robots', meta.robots ?? 'index, follow');
   setMetaTag('property', 'og:type', meta.ogType);
   setMetaTag('property', 'og:title', meta.title);
   setMetaTag('property', 'og:description', meta.description);
@@ -154,7 +172,13 @@ export function applyDocumentSeo(meta: PageSeoMeta): void {
   const canonicalUrl = `${SITE_ORIGIN}${meta.canonicalPath}`;
   setMetaTag('property', 'og:url', canonicalUrl);
 
-  let canonicalLink = document.head.querySelector('link[rel="canonical"]');
+  const existingCanonical = document.head.querySelector('link[rel="canonical"]');
+  if (isNoIndex) {
+    existingCanonical?.remove();
+    return;
+  }
+
+  let canonicalLink = existingCanonical;
   if (!canonicalLink) {
     canonicalLink = document.createElement('link');
     canonicalLink.setAttribute('rel', 'canonical');

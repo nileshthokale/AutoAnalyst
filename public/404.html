@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Page not found — AutoAnalyst</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0E0E11" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: #0e0e11;
+        color: #f3f2ee;
+        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      body {
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background-image:
+          radial-gradient(64% 48% at 18% 12%, rgba(123, 220, 235, 0.11) 0%, rgba(14, 14, 17, 0) 70%),
+          radial-gradient(52% 46% at 86% 18%, rgba(240, 163, 198, 0.09) 0%, rgba(14, 14, 17, 0) 70%),
+          radial-gradient(58% 48% at 50% 92%, rgba(184, 174, 245, 0.08) 0%, rgba(14, 14, 17, 0) 72%);
+      }
+
+      header {
+        width: 100%;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 20px 24px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .wordmark {
+        display: inline-flex;
+        align-items: center;
+        height: 44px;
+        padding: 0 20px;
+        border-radius: 9999px;
+        background: rgba(20, 20, 26, 0.78);
+        border: 1px solid rgba(245, 242, 234, 0.14);
+        color: #f5f2ea;
+        text-decoration: none;
+        font-size: 15px;
+        font-weight: 500;
+        letter-spacing: -0.03em;
+        transition: opacity 0.2s ease;
+      }
+
+      .wordmark:hover {
+        opacity: 0.82;
+      }
+
+      main {
+        width: 100%;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 48px 24px;
+        flex: 1;
+        display: flex;
+        align-items: center;
+      }
+
+      .card {
+        width: 100%;
+        border-radius: 24px;
+        background: #16161b;
+        border: 1px solid rgba(243, 242, 238, 0.12);
+        padding: clamp(28px, 5vw, 72px);
+      }
+
+      .kicker {
+        margin: 0 0 20px;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #86858e;
+      }
+
+      .code {
+        margin: 0;
+        font-size: clamp(5.5rem, 18vw, 12.5rem);
+        font-weight: 300;
+        line-height: 0.86;
+        letter-spacing: -0.06em;
+        font-variant-numeric: tabular-nums;
+        color: #f7f3ea;
+      }
+
+      h1 {
+        margin: 28px 0 0;
+        font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+        font-weight: 400;
+        font-size: clamp(2rem, 4.5vw, 3.5rem);
+        line-height: 1.12;
+        letter-spacing: -0.02em;
+        color: #f7f3ea;
+      }
+
+      .body-copy {
+        margin: 18px 0 0;
+        max-width: 42rem;
+        font-size: clamp(0.95rem, 1.4vw, 1.125rem);
+        font-weight: 300;
+        line-height: 1.65;
+        color: #b4b2ac;
+      }
+
+      .actions {
+        margin-top: 36px;
+        padding-top: 28px;
+        border-top: 1px solid rgba(243, 242, 238, 0.12);
+      }
+
+      .cta {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 48px;
+        padding: 0 28px;
+        border-radius: 9999px;
+        background: #f5f2ea;
+        color: #111114;
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        transition: background-color 0.2s ease, transform 0.2s ease;
+      }
+
+      .cta:hover {
+        background: #ddd8cc;
+      }
+
+      .cta:focus-visible,
+      .wordmark:focus-visible {
+        outline: 2px solid #7bdceb;
+        outline-offset: 3px;
+      }
+
+      footer {
+        width: 100%;
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 0 24px 28px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+        color: #86858e;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="wordmark" href="/">autoanalyst</a>
+    </header>
+
+    <main>
+      <section class="card" aria-labelledby="not-found-title">
+        <p class="kicker">Error 404 · Page Not Found</p>
+        <p class="code" aria-hidden="true">404</p>
+        <h1 id="not-found-title">This page doesn't exist.</h1>
+        <p class="body-copy">
+          The link may be broken, or the page may have moved. Your data and history are safe — they
+          live in this browser, not in URLs.
+        </p>
+        <div class="actions">
+          <a class="cta" href="/">
+            <span>Go to the analyser</span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 AutoAnalyst</span>
+      <span>Processed privately in your browser</span>
+    </footer>
+  </body>
+</html>

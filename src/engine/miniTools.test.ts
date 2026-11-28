@@ -133,9 +133,21 @@ test('Public SEO route parser and per-page metadata match all 7 new URLs exactly
   for (const [path, title, descNeedle] of expected) {
     const route = parsePublicRoute(path);
     assert.notEqual(route.kind, 'app', `Expected non-app route for ${path}`);
+    assert.notEqual(route.kind, 'not-found', `Expected valid route for ${path}`);
     const meta = getSeoMetaForRoute(route);
     assert.equal(meta.title, title);
     assert.ok(meta.description.includes(descNeedle), `Meta description mismatch for ${path}: ${meta.description}`);
     assert.equal(meta.canonicalPath, path);
   }
+
+  assert.equal(parsePublicRoute('/').kind, 'app');
+
+  const missing = parsePublicRoute('/this-page-does-not-exist');
+  assert.equal(missing.kind, 'not-found');
+  const missingMeta = getSeoMetaForRoute(missing);
+  assert.equal(missingMeta.title, 'Page not found — AutoAnalyst');
+  assert.ok(missingMeta.robots?.includes('noindex'));
+
+  assert.equal(parsePublicRoute('/tools/unknown-tool').kind, 'not-found');
+  assert.equal(parsePublicRoute('/guides/does-not-exist').kind, 'not-found');
 });

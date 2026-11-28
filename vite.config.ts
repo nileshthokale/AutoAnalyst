@@ -34,6 +34,56 @@ export default defineConfig(({ command }) => {
           }
         },
       },
+      // Dev-only middleware so /api/register invokes api/register.ts instead of Vite's SPA HTML fallback
+      {
+        name: 'dev-api-register',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use(async (req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
+            if (urlPath !== '/api/register') {
+              next();
+              return;
+            }
+            try {
+              const chunks: Buffer[] = [];
+              let totalBytes = 0;
+              if (req.method === 'POST') {
+                await new Promise<void>((resolve, reject) => {
+                  req.on('data', (chunk: Buffer) => {
+                    totalBytes += chunk.length;
+                    if (totalBytes <= 16384) chunks.push(chunk);
+                  });
+                  req.on('end', () => resolve());
+                  req.on('error', reject);
+                });
+              }
+              const rawBody = chunks.length > 0 ? Buffer.concat(chunks).toString('utf-8') : undefined;
+              const mod = await server.ssrLoadModule('/api/register.ts');
+              let statusCode = 200;
+              const apiRes = {
+                setHeader(name: string, value: string) {
+                  res.setHeader(name, value);
+                },
+                status(code: number) {
+                  statusCode = code;
+                  return apiRes;
+                },
+                json(payload: unknown) {
+                  res.statusCode = statusCode;
+                  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                  res.end(JSON.stringify(payload));
+                },
+              };
+              await mod.default({ method: req.method, body: rawBody }, apiRes);
+            } catch {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false }));
+            }
+          });
+        },
+      },
     ],
     build: {
       sourcemap: true,

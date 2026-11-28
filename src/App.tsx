@@ -3,6 +3,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { NavTarget, ThemeMode } from './components/Header';
 import { HeroBlock, HeroLines } from './components/MotionPrimitives';
+import { NotFoundPage } from './components/NotFoundPage';
 import { Preloader } from './components/Preloader';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
@@ -753,17 +754,19 @@ export default function App() {
       : step;
 
   const screenKey =
-    publicRoute.kind === 'tool'
-      ? `tool-${publicRoute.toolId}`
-      : publicRoute.kind === 'guides-index'
-        ? 'guides-index'
-        : publicRoute.kind === 'guide'
-          ? `guide-${publicRoute.slug}`
-          : effectiveStep === 'dashboard'
-            ? report
-              ? `dashboard-${report.id}`
-              : 'dashboard-empty'
-            : effectiveStep;
+    publicRoute.kind === 'not-found'
+      ? `not-found-${publicRoute.pathname}`
+      : publicRoute.kind === 'tool'
+        ? `tool-${publicRoute.toolId}`
+        : publicRoute.kind === 'guides-index'
+          ? 'guides-index'
+          : publicRoute.kind === 'guide'
+            ? `guide-${publicRoute.slug}`
+            : effectiveStep === 'dashboard'
+              ? report
+                ? `dashboard-${report.id}`
+                : 'dashboard-empty'
+              : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -791,7 +794,7 @@ export default function App() {
       <Header
         theme={theme}
         onToggleTheme={toggleTheme}
-        activeNav={activeNav}
+        activeNav={publicRoute.kind === 'not-found' ? null : activeNav}
         onNavigate={handleNavigate}
         onSignOut={handleSignOut}
         isLocalMode={isLocalMode}
@@ -825,6 +828,15 @@ export default function App() {
 
       <div className="flex-1">
         <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
+              {publicRoute.kind === 'not-found' && (
+                <NotFoundPage
+                  onGoHome={() => handleNavigate('home')}
+                  onTrySample={() => handleNavigate('samples', 'Sample Data')}
+                  onOpenTools={() => navigateToPath('/tools/histogram-maker')}
+                  onOpenGuides={() => navigateToPath('/guides')}
+                />
+              )}
+
               {publicRoute.kind === 'tool' && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <MiniToolsPage
