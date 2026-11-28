@@ -78,8 +78,10 @@ export function PrivacyPage() {
                 on your device.
               </p>
               <p className="mt-5 sm:mt-6 type-body text-[var(--band-secondary)] max-w-[46rem]">
-                The file is not uploaded to our servers and is gone when you close the tab. Your
-                results, charts and downloads are generated on your device.
+                Your original file is never uploaded to our servers. Your results, charts and
+                downloads are generated right on your device. A copy of each completed analysis is
+                saved only inside your browser’s local History on this device so you can reopen it
+                later — and you can delete it anytime.
               </p>
             </ScrollReveal>
           </div>
@@ -179,14 +181,14 @@ export function PrivacyPage() {
         </div>
       </section>
 
-      {/* 5 & 6. WHAT WE DO COLLECT ON THE LIVE SITE + DOWNLOADS */}
+      {/* 5, 6 & 7. YOUR ANALYSIS HISTORY, SIGN-IN & DOWNLOADS */}
       <section
         aria-labelledby="privacy-collection-downloads"
         className="band-contrast py-16 md:py-24 lg:py-32 xl:py-40"
       >
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
           <ScrollReveal>
-            <p className="meta-key mb-4 sm:mb-6">05 &amp; 06 · Live Site &amp; Downloads</p>
+            <p className="meta-key mb-4 sm:mb-6">05–07 · History, Sign-In &amp; Downloads</p>
             <h2 id="privacy-collection-downloads" className="type-section text-[#F7F3EA] max-w-[52rem]">
               What stays on your device, and what the live site needs.
             </h2>
@@ -195,27 +197,55 @@ export function PrivacyPage() {
           <div className="mt-10 md:mt-14 xl:mt-20 border-t border-[#F7F3EA]/14">
             <ScrollReveal className="py-8 md:py-12 xl:py-14 border-b border-[#F7F3EA]/14 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-baseline">
               <div className="lg:col-span-4">
-                <p className="meta-key text-[#9E9990] mb-2">05 · Live Site Sign-In</p>
+                <p className="meta-key text-[#9E9990] mb-2">05 · Device Storage</p>
                 <h3 className="font-serif-display text-2xl md:text-3xl text-[#F7F3EA]">
-                  What we do collect on the live site
+                  Your analysis history
                 </h3>
               </div>
               <div className="lg:col-span-8">
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
-                  Only the basic sign-in details you enter in the form (name, email, and role) so
-                  the site can let you in and remember your login in your browser’s local storage —
-                  nothing else. Signing out clears those saved details right away. We do not see,
-                  receive, or store the files you analyse or the results you generate.
+                  Your analysis history is stored only on your own device in your browser’s local
+                  storage (IndexedDB), keeping up to your 15 most recent analyses. It is never
+                  uploaded to us or to anyone else. You can delete any single entry or erase all of
+                  your history anytime from the History page. Clearing your browser data — or
+                  opening AutoAnalyst on a different device or browser — means that history is not
+                  there.
                 </p>
               </div>
             </ScrollReveal>
 
             <ScrollReveal
-              delay={0.06}
+              delay={0.05}
               className="py-8 md:py-12 xl:py-14 border-b border-[#F7F3EA]/14 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-baseline"
             >
               <div className="lg:col-span-4">
-                <p className="meta-key text-[#9E9990] mb-2">06 · Exported Files</p>
+                <p className="meta-key text-[#9E9990] mb-2">06 · Live Site Sign-In</p>
+                <h3 className="font-serif-display text-2xl md:text-3xl text-[#F7F3EA]">
+                  Sign-in details on the live site
+                </h3>
+              </div>
+              <div className="lg:col-span-8 space-y-4">
+                <p className="type-body text-[#D8D3C8] max-w-[44rem]">
+                  When you sign in with Google, Google shares your name, email address and profile
+                  photo with AutoAnalyst in your browser so the app can display your account and
+                  remember your role. We never receive your Google password.
+                </p>
+                <p className="type-body text-[#D8D3C8] max-w-[44rem]">
+                  If you use the name-and-email option instead, those details (name, email and role)
+                  are stored only in your browser’s local storage. Signing out clears your sign-in
+                  session right away, while your saved analysis history remains on this device until
+                  you delete it. In every case, we never see, receive, or store the files you
+                  analyse or the results you generate.
+                </p>
+              </div>
+            </ScrollReveal>
+
+            <ScrollReveal
+              delay={0.1}
+              className="py-8 md:py-12 xl:py-14 border-b border-[#F7F3EA]/14 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-10 items-baseline"
+            >
+              <div className="lg:col-span-4">
+                <p className="meta-key text-[#9E9990] mb-2">07 · Exported Files</p>
                 <h3 className="font-serif-display text-2xl md:text-3xl text-[#F7F3EA]">
                   Downloads
                 </h3>
@@ -231,7 +261,7 @@ export function PrivacyPage() {
         </div>
       </section>
 
-      {/* 7. CHANGES & CONTACT — Atmospheric Dark Cream Serif Panel */}
+      {/* 8. CHANGES & CONTACT — Atmospheric Dark Cream Serif Panel */}
       <section
         aria-labelledby="privacy-changes-contact"
         className="band-primary pt-10 md:pt-14 xl:pt-16 pb-16 md:pb-24 xl:pb-36"
@@ -240,7 +270,7 @@ export function PrivacyPage() {
           <ScrollReveal className="atmospheric-panel rounded-[24px] p-6 md:p-12 lg:p-16 xl:p-24">
             <div className="max-w-[52rem]">
               <p className="meta-key text-[#9E9990] mb-4 sm:mb-6">
-                07 · Changes &amp; Contact · Last updated November 2026
+                08 · Changes &amp; Contact · Last updated November 2026
               </p>
               <h2 id="privacy-changes-contact" className="type-serif-statement text-[#F7F3EA]">
                 Changes &amp; contact

@@ -13,6 +13,7 @@ import type {
   DashboardStyle,
 } from '../engine/dashboardPrefs';
 import { formatIndianNumber } from '../engine/formatters';
+import { formatHistoryDate } from '../engine/historyStore';
 import type { AnalysisReport, ColumnType } from '../engine/types';
 import { AnimatedNumber } from './AnimatedNumber';
 import { ColumnExplorerSection } from './ColumnExplorerSection';
@@ -30,6 +31,12 @@ import { ManagerQuestionsSection } from './ManagerQuestionsSection';
 import { EDITORIAL_EASE, HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
 import { SignalsSection } from './SignalsSection';
 
+export interface HistoryViewMeta {
+  id: string;
+  savedAt: string;
+  summaryOnly: boolean;
+}
+
 interface ReportViewProps {
   report: AnalysisReport;
   overrides: Record<string, ColumnType | 'SKIP'>;
@@ -39,6 +46,8 @@ interface ReportViewProps {
   isGuestMode?: boolean;
   onGuestSignIn?: () => void;
   onGuestExportAttempt?: () => void;
+  historyMeta?: HistoryViewMeta | null;
+  onOpenHistory?: () => void;
 }
 
 export function ReportView({
@@ -50,6 +59,8 @@ export function ReportView({
   isGuestMode = false,
   onGuestSignIn,
   onGuestExportAttempt,
+  historyMeta = null,
+  onOpenHistory,
 }: ReportViewProps) {
   const [prefs, setPrefs] = useState<DashboardPreferences>(() => loadDashboardPreferences());
   const lastNonPresentStyleRef = useRef<DashboardStyle>(
@@ -152,6 +163,10 @@ export function ReportView({
   ].filter((p): p is { href: string; label: string } => p !== null);
 
   const guestGate = isGuestMode ? onGuestExportAttempt : undefined;
+  const isHistoryReadOnly = Boolean(historyMeta);
+  const exportsDisabledReason = historyMeta?.summaryOnly
+    ? 'Re-upload the file to export again'
+    : undefined;
 
   // Full-screen dark presentation mode
   if (style === 'present') {
@@ -165,6 +180,7 @@ export function ReportView({
           onResetSections={handleResetSections}
           onExitPresent={handleExitPresent}
           onRequireSignIn={guestGate}
+          exportsDisabledReason={exportsDisabledReason}
         />
       </main>
     );
@@ -180,7 +196,7 @@ export function ReportView({
             <div
               role="status"
               data-testid="guest-sample-banner"
-              className="no-print mb-6 rounded-[14px] sm:rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+              className="no-print mb-4 rounded-[14px] sm:rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
             >
               <p className="text-xs sm:text-sm text-[var(--band-fg)]">
                 Sample mode — sign in to analyse your own data
@@ -192,6 +208,31 @@ export function ReportView({
               >
                 Sign in
               </button>
+            </div>
+          )}
+
+          {/* Slim Saved-History Banner when reopened from device History */}
+          {historyMeta && (
+            <div
+              role="status"
+              data-testid="history-reopen-banner"
+              className="no-print mb-6 rounded-[14px] sm:rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-xs sm:text-sm text-[var(--band-fg)]">
+                Reopened from device History ({formatHistoryDate(historyMeta.savedAt)})
+                {historyMeta.summaryOnly
+                  ? ' · Summary only — Re-upload the file to export again'
+                  : ''}
+              </p>
+              {onOpenHistory && (
+                <button
+                  type="button"
+                  onClick={onOpenHistory}
+                  className="h-9 px-4 rounded-full btn-invert-subtle text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Back to History
+                </button>
+              )}
             </div>
           )}
 
@@ -437,6 +478,7 @@ export function ReportView({
                   title="Key Visuals"
                   subtitle="The two highest-priority charts chosen for quick decision-making."
                   onRequireSignIn={guestGate}
+                  exportsDisabledReason={exportsDisabledReason}
                 />
               )}
 
@@ -446,6 +488,7 @@ export function ReportView({
                 sectionNumber="05"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
+                exportsDisabledReason={exportsDisabledReason}
               />
             </div>
           )}
@@ -649,6 +692,7 @@ export function ReportView({
                   bandClass="band-primary"
                   sectionNumber="04"
                   onRequireSignIn={guestGate}
+                  exportsDisabledReason={exportsDisabledReason}
                 />
               )}
 
@@ -666,6 +710,8 @@ export function ReportView({
                   sectionNumber="06"
                   showColumnExplorer={sections.columnExplorer}
                   showDataPreview={sections.dataPreview}
+                  readOnly={isHistoryReadOnly}
+                  summaryOnly={Boolean(historyMeta?.summaryOnly)}
                 />
               )}
 
@@ -675,6 +721,7 @@ export function ReportView({
                 sectionNumber="07"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
+                exportsDisabledReason={exportsDisabledReason}
               />
             </div>
           )}
@@ -688,6 +735,8 @@ export function ReportView({
               onOverrideColumn={onOverrideColumn}
               onResetOverrides={onResetOverrides}
               onRequireSignIn={guestGate}
+              readOnly={isHistoryReadOnly}
+              exportsDisabledReason={exportsDisabledReason}
             />
           )}
 
@@ -700,6 +749,8 @@ export function ReportView({
               onOverrideColumn={onOverrideColumn}
               onResetOverrides={onResetOverrides}
               onRequireSignIn={guestGate}
+              readOnly={isHistoryReadOnly}
+              exportsDisabledReason={exportsDisabledReason}
             />
           )}
         </motion.div>

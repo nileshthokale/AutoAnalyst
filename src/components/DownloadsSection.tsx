@@ -10,6 +10,7 @@ interface DownloadsSectionProps {
   sectionNumber?: string;
   dashboardPrefs?: DashboardPreferences;
   onRequireSignIn?: () => void;
+  exportsDisabledReason?: string;
 }
 
 type DownloadAction = 'csv' | 'html' | 'pdf' | 'zip' | 'powerbi';
@@ -20,7 +21,9 @@ export function DownloadsSection({
   sectionNumber = '07',
   dashboardPrefs,
   onRequireSignIn,
+  exportsDisabledReason,
 }: DownloadsSectionProps) {
+  const isDisabled = Boolean(exportsDisabledReason);
   const [isZipping, setIsZipping] = useState(false);
   const [completedAction, setCompletedAction] = useState<DownloadAction | null>(null);
   const [toast, setToast] = useState<{ title: string; detail: string } | null>(null);
@@ -50,6 +53,10 @@ export function DownloadsSection({
   };
 
   const handlePowerBi = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isDisabled) {
+      e.preventDefault();
+      return;
+    }
     if (onRequireSignIn) {
       e.preventDefault();
       onRequireSignIn();
@@ -65,6 +72,7 @@ export function DownloadsSection({
   };
 
   const handleCsv = async () => {
+    if (isDisabled) return;
     if (onRequireSignIn) {
       onRequireSignIn();
       return;
@@ -75,6 +83,7 @@ export function DownloadsSection({
   };
 
   const handleHtml = async () => {
+    if (isDisabled) return;
     if (onRequireSignIn) {
       onRequireSignIn();
       return;
@@ -88,6 +97,7 @@ export function DownloadsSection({
   };
 
   const handlePrint = () => {
+    if (isDisabled) return;
     if (onRequireSignIn) {
       onRequireSignIn();
       return;
@@ -97,6 +107,7 @@ export function DownloadsSection({
   };
 
   const handleBundle = async () => {
+    if (isDisabled) return;
     if (onRequireSignIn) {
       onRequireSignIn();
       return;
@@ -133,6 +144,20 @@ export function DownloadsSection({
           </p>
         </ScrollReveal>
 
+        {exportsDisabledReason && (
+          <div
+            role="status"
+            data-testid="exports-disabled-note"
+            className="mt-6 rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] px-5 py-4 text-sm text-[var(--band-fg)]"
+          >
+            <p className="font-medium">{exportsDisabledReason}</p>
+            <p className="mt-1 text-xs text-[var(--band-secondary)]">
+              This large dataset was saved in browser history as summary only (without the full
+              cleaned rows) to stay within device storage limits.
+            </p>
+          </div>
+        )}
+
         {/* Dedicated Power BI Block inside Rounded 24px Aurora Visual Panel */}
         <ScrollReveal
           delay={0.06}
@@ -149,24 +174,40 @@ export function DownloadsSection({
           </div>
 
           <div className="w-full sm:w-auto shrink-0">
-            <a
-              href="https://app.powerbi.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handlePowerBi}
-              className="w-full sm:w-auto min-h-[56px] sm:h-14 py-3 sm:py-0 px-6 sm:px-8 rounded-full nav-pill-solid text-sm font-medium inline-flex items-center justify-between gap-4 sm:gap-5 sm:whitespace-nowrap cursor-pointer"
-            >
-              <span>
-                {completedAction === 'powerbi'
-                  ? 'Excel Downloaded · Opening Power BI'
-                  : 'Open in Power BI'}
-              </span>
-              <span aria-hidden="true" className="text-xs opacity-80 shrink-0">
-                ↗
-              </span>
-            </a>
+            {isDisabled ? (
+              <button
+                type="button"
+                disabled
+                title={exportsDisabledReason}
+                className="w-full sm:w-auto min-h-[56px] sm:h-14 py-3 sm:py-0 px-6 sm:px-8 rounded-full nav-pill-solid text-sm font-medium inline-flex items-center justify-between gap-4 sm:gap-5 sm:whitespace-nowrap opacity-45 cursor-not-allowed"
+              >
+                <span>Open in Power BI</span>
+                <span aria-hidden="true" className="text-xs opacity-80 shrink-0">
+                  ↗
+                </span>
+              </button>
+            ) : (
+              <a
+                href="https://app.powerbi.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handlePowerBi}
+                className="w-full sm:w-auto min-h-[56px] sm:h-14 py-3 sm:py-0 px-6 sm:px-8 rounded-full nav-pill-solid text-sm font-medium inline-flex items-center justify-between gap-4 sm:gap-5 sm:whitespace-nowrap cursor-pointer"
+              >
+                <span>
+                  {completedAction === 'powerbi'
+                    ? 'Excel Downloaded · Opening Power BI'
+                    : 'Open in Power BI'}
+                </span>
+                <span aria-hidden="true" className="text-xs opacity-80 shrink-0">
+                  ↗
+                </span>
+              </a>
+            )}
             <p className="mt-3 text-xs text-[#111114]/65 dark:text-[#F7F3EA]/65 max-w-[22rem]">
-              Downloads your cleaned Excel (.xlsx) and opens Power BI in a new tab.
+              {isDisabled
+                ? exportsDisabledReason
+                : 'Downloads your cleaned Excel (.xlsx) and opens Power BI in a new tab.'}
             </p>
           </div>
         </ScrollReveal>
@@ -177,7 +218,9 @@ export function DownloadsSection({
             <button
               type="button"
               onClick={handleCsv}
-              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
+              disabled={isDisabled}
+              title={exportsDisabledReason}
+              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle disabled:opacity-45 disabled:cursor-not-allowed text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
             >
               <span>{completedAction === 'csv' ? 'CSV Downloaded' : 'Cleaned CSV'}</span>
               <span aria-hidden="true" className="text-xs opacity-70">
@@ -190,7 +233,9 @@ export function DownloadsSection({
             <button
               type="button"
               onClick={handleHtml}
-              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
+              disabled={isDisabled}
+              title={exportsDisabledReason}
+              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle disabled:opacity-45 disabled:cursor-not-allowed text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
             >
               <span>{completedAction === 'html' ? 'HTML Downloaded' : 'HTML Report'}</span>
               <span aria-hidden="true" className="text-xs opacity-70">
@@ -203,7 +248,9 @@ export function DownloadsSection({
             <button
               type="button"
               onClick={handlePrint}
-              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
+              disabled={isDisabled}
+              title={exportsDisabledReason}
+              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle disabled:opacity-45 disabled:cursor-not-allowed text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
             >
               <span>{completedAction === 'pdf' ? 'Print Opened' : 'Print / Save PDF'}</span>
               <span aria-hidden="true" className="text-xs opacity-70">
@@ -216,8 +263,9 @@ export function DownloadsSection({
             <button
               type="button"
               onClick={handleBundle}
-              disabled={isZipping}
-              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-solid disabled:opacity-55 text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
+              disabled={isZipping || isDisabled}
+              title={exportsDisabledReason}
+              className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-solid disabled:opacity-45 disabled:cursor-not-allowed text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
             >
               <span>
                 {isZipping

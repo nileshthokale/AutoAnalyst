@@ -18,6 +18,7 @@ interface InteractiveChartsSectionProps {
   title?: string;
   subtitle?: string;
   onRequireSignIn?: () => void;
+  exportsDisabledReason?: string;
 }
 
 const CHART_TYPE_LABELS: Record<ChartSpec['kind'], string> = {
@@ -38,12 +39,14 @@ export function InteractiveChartCard({
   takeaway,
   large = false,
   onRequireSignIn,
+  exportsDisabledReason,
 }: {
   chart: ChartSpec;
   index: number;
   takeaway?: string;
   large?: boolean;
   onRequireSignIn?: () => void;
+  exportsDisabledReason?: string;
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [customReadout, setCustomReadout] = useState<string | null>(null);
@@ -59,6 +62,7 @@ export function InteractiveChartCard({
   };
 
   const handleDownloadPng = async () => {
+    if (exportsDisabledReason) return;
     if (onRequireSignIn) {
       onRequireSignIn();
       return;
@@ -97,11 +101,11 @@ export function InteractiveChartCard({
           <button
             type="button"
             onClick={handleDownloadPng}
-            disabled={pngState === 'saving'}
-            aria-label="Download this chart as PNG"
-            title="Download this chart as PNG"
+            disabled={pngState === 'saving' || Boolean(exportsDisabledReason)}
+            aria-label={exportsDisabledReason ?? 'Download this chart as PNG'}
+            title={exportsDisabledReason ?? 'Download this chart as PNG'}
             data-chart-png-btn={chart.id}
-            className="no-print shrink-0 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] hover:border-[var(--band-inv-bg)] inline-flex items-center justify-center transition-colors duration-200 cursor-pointer disabled:opacity-50"
+            className="no-print shrink-0 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] hover:border-[var(--band-inv-bg)] inline-flex items-center justify-center transition-colors duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {pngState === 'done' ? (
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -1280,6 +1284,7 @@ export function InteractiveChartsSection({
   title = 'Automatic Charts',
   subtitle = 'Each chart is chosen to match its column types — ordered scales stay in logical order, and large numbers use ₹ Lakh / Crore formatting.',
   onRequireSignIn,
+  exportsDisabledReason,
 }: InteractiveChartsSectionProps) {
   const charts = chartsOverride ?? report.charts;
 
@@ -1313,6 +1318,7 @@ export function InteractiveChartsSection({
                 chart={chart}
                 index={idx}
                 onRequireSignIn={onRequireSignIn}
+                exportsDisabledReason={exportsDisabledReason}
               />
             ))}
           </div>

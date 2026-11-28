@@ -13,6 +13,8 @@ interface ColumnExplorerSectionProps {
   sectionNumber?: string;
   showColumnExplorer?: boolean;
   showDataPreview?: boolean;
+  readOnly?: boolean;
+  summaryOnly?: boolean;
 }
 
 const TYPE_STYLE: Record<ColumnType | 'SKIP', string> = {
@@ -38,6 +40,8 @@ export function ColumnExplorerSection({
   sectionNumber = '06',
   showColumnExplorer = true,
   showDataPreview = true,
+  readOnly = false,
+  summaryOnly = false,
 }: ColumnExplorerSectionProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [visibleRowCount, setVisibleRowCount] = useState(12);
@@ -118,11 +122,13 @@ export function ColumnExplorerSection({
               {headingLabel}
             </h2>
             <p className="mt-4 sm:mt-5 type-body text-[var(--band-secondary)]">
-              {showColumnExplorer && showDataPreview
-                ? 'Inspect every cleaned row and column confidence score, or tap any column type to change it and recalculate the dashboard.'
-                : showColumnExplorer
-                  ? 'Inspect detected column types and confidence scores, or tap any type to override it and recalculate the dashboard.'
-                  : 'Inspect the cleaned rows prepared from your file.'}
+              {readOnly
+                ? 'Inspect the detected column types, confidence scores, and saved data preview from this analysis.'
+                : showColumnExplorer && showDataPreview
+                  ? 'Inspect every cleaned row and column confidence score, or tap any column type to change it and recalculate the dashboard.'
+                  : showColumnExplorer
+                    ? 'Inspect detected column types and confidence scores, or tap any type to override it and recalculate the dashboard.'
+                    : 'Inspect the cleaned rows prepared from your file.'}
             </p>
           </div>
 
@@ -141,9 +147,11 @@ export function ColumnExplorerSection({
           <ScrollReveal delay={0.06} className="mt-8 sm:mt-12">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-4 sm:mb-6">
               <p className="text-sm sm:text-xs text-[var(--band-secondary)] tabular-nums">
-                Showing {formatIndianNumber(previewRows.length)} of{' '}
-                {formatIndianNumber(report.rowCountClean)} clean {report.entityNoun}. Click any
-                column type below to override it.
+                {summaryOnly && report.cleanedRows.length === 0
+                  ? `Saved as summary only (${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}) — re-upload the file to preview rows or export again.`
+                  : readOnly
+                    ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun} from saved device history.`
+                    : `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}. Click any column type below to override it.`}
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -241,7 +249,16 @@ export function ColumnExplorerSection({
 
                             {showColumnExplorer && (
                               <div className="mt-3">
-                                {isEditing ? (
+                                {readOnly ? (
+                                  <span
+                                    className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs whitespace-nowrap ${TYPE_STYLE[activeKey]}`}
+                                  >
+                                    <span>{col.skipped ? 'Skipped' : col.type}</span>
+                                    <span className="tabular-nums opacity-75">
+                                      {col.confidence}%
+                                    </span>
+                                  </span>
+                                ) : isEditing ? (
                                   <select
                                     aria-label={`Change column type for ${col.name}`}
                                     value={col.skipped ? 'SKIP' : col.type}

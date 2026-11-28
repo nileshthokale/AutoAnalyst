@@ -22,12 +22,19 @@ interface StyleViewCommonProps {
   onOverrideColumn: (colName: string, newType: ColumnType | 'SKIP') => void;
   onResetOverrides: () => void;
   onRequireSignIn?: () => void;
+  readOnly?: boolean;
+  exportsDisabledReason?: string;
 }
 
 /* =========================================================================
  * VISUAL STYLE — Charts-first showcase with one-line takeaways, text minimised
  * ========================================================================= */
-export function VisualDashboardView({ report, prefs, onRequireSignIn }: StyleViewCommonProps) {
+export function VisualDashboardView({
+  report,
+  prefs,
+  onRequireSignIn,
+  exportsDisabledReason,
+}: StyleViewCommonProps) {
   const { sections } = prefs;
   const leadInsight = report.insights[0] ?? null;
 
@@ -111,6 +118,7 @@ export function VisualDashboardView({ report, prefs, onRequireSignIn }: StyleVie
                         large
                         takeaway={buildChartTakeaway(chart)}
                         onRequireSignIn={onRequireSignIn}
+                        exportsDisabledReason={exportsDisabledReason}
                       />
                     </div>
                   );
@@ -251,6 +259,7 @@ export function VisualDashboardView({ report, prefs, onRequireSignIn }: StyleVie
         sectionNumber="03"
         dashboardPrefs={prefs}
         onRequireSignIn={onRequireSignIn}
+        exportsDisabledReason={exportsDisabledReason}
       />
     </div>
   );
@@ -266,6 +275,8 @@ export function CompactDashboardView({
   onOverrideColumn,
   onResetOverrides,
   onRequireSignIn,
+  readOnly = false,
+  exportsDisabledReason,
 }: StyleViewCommonProps) {
   const { sections } = prefs;
   const [previewLimit, setPreviewLimit] = useState(15);
@@ -486,7 +497,9 @@ export function CompactDashboardView({
                         </div>
                         <button
                           type="button"
+                          disabled={Boolean(exportsDisabledReason)}
                           onClick={async () => {
+                            if (exportsDisabledReason) return;
                             if (onRequireSignIn) {
                               onRequireSignIn();
                               return;
@@ -498,10 +511,10 @@ export function CompactDashboardView({
                               takeaway: buildChartTakeaway(chart),
                             });
                           }}
-                          aria-label="Download this chart as PNG"
-                          title="Download this chart as PNG"
+                          aria-label={exportsDisabledReason ?? 'Download this chart as PNG'}
+                          title={exportsDisabledReason ?? 'Download this chart as PNG'}
                           data-chart-png-btn={chart.id}
-                          className="no-print shrink-0 w-7 h-7 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                          className="no-print shrink-0 w-7 h-7 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
@@ -686,7 +699,11 @@ export function CompactDashboardView({
                           <div className="text-[var(--band-fg)]">{col.name}</div>
                           {sections.columnExplorer && (
                             <div className="mt-1">
-                              {editingCol === col.name ? (
+                              {readOnly ? (
+                                <span className="text-[11px] font-normal text-[var(--band-muted)]">
+                                  {col.skipped ? 'Skipped' : col.type} · {col.confidence}%
+                                </span>
+                              ) : editingCol === col.name ? (
                                 <select
                                   aria-label={`Change column type for ${col.name}`}
                                   value={col.skipped ? 'SKIP' : col.type}
@@ -789,6 +806,7 @@ export function CompactDashboardView({
         sectionNumber="04"
         dashboardPrefs={prefs}
         onRequireSignIn={onRequireSignIn}
+        exportsDisabledReason={exportsDisabledReason}
       />
     </div>
   );
@@ -812,6 +830,7 @@ interface PresentDashboardViewProps {
   onResetSections: () => void;
   onExitPresent: () => void;
   onRequireSignIn?: () => void;
+  exportsDisabledReason?: string;
 }
 
 export function PresentDashboardView({
@@ -822,6 +841,7 @@ export function PresentDashboardView({
   onResetSections,
   onExitPresent,
   onRequireSignIn,
+  exportsDisabledReason,
 }: PresentDashboardViewProps) {
   const { sections } = prefs;
   const [slideIdx, setSlideIdx] = useState(0);
@@ -1064,6 +1084,7 @@ export function PresentDashboardView({
                 large
                 takeaway={buildChartTakeaway(chart)}
                 onRequireSignIn={onRequireSignIn}
+                exportsDisabledReason={exportsDisabledReason}
               />
             </div>
           ),
@@ -1107,7 +1128,7 @@ export function PresentDashboardView({
     }
 
     return list;
-  }, [report, sections, onRequireSignIn]);
+  }, [report, sections, onRequireSignIn, exportsDisabledReason]);
 
   const clampedIdx = Math.min(slideIdx, Math.max(0, slides.length - 1));
   const activeSlide = slides[clampedIdx] ?? slides[0];
@@ -1173,7 +1194,10 @@ export function PresentDashboardView({
             />
             <button
               type="button"
+              disabled={Boolean(exportsDisabledReason)}
+              title={exportsDisabledReason}
               onClick={async () => {
+                if (exportsDisabledReason) return;
                 if (onRequireSignIn) {
                   onRequireSignIn();
                   return;
@@ -1181,7 +1205,7 @@ export function PresentDashboardView({
                 const { downloadHtmlReport } = await import('../engine/htmlExporter');
                 downloadHtmlReport(report, prefs);
               }}
-              className="hidden sm:inline-flex items-center h-11 px-4 rounded-full bg-[#1A1A22] border border-[#F7F3EA]/16 text-xs text-[#F7F3EA] hover:bg-[#24242E] whitespace-nowrap cursor-pointer"
+              className="hidden sm:inline-flex items-center h-11 px-4 rounded-full bg-[#1A1A22] border border-[#F7F3EA]/16 text-xs text-[#F7F3EA] hover:bg-[#24242E] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               Export HTML
             </button>

@@ -6,6 +6,15 @@ import { HeroBlock, HeroLines } from './components/MotionPrimitives';
 import { Preloader } from './components/Preloader';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
+import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
+import {
+  clearAllHistory,
+  deleteHistoryEntry,
+  getHistoryEntry,
+  listHistorySummaries,
+  saveAnalysisToHistory,
+} from './engine/historyStore';
+import type { HistoryEntrySummary } from './engine/historyStore';
 import { detectLocalMode, isLocalHostname } from './engine/mode';
 import {
   applyDocumentSeo,
@@ -17,6 +26,7 @@ import { SAMPLE_CATALOG } from './engine/sampleCatalog';
 import type { SampleDatasetMeta } from './engine/sampleCatalog';
 import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './engine/types';
 import { FriendlyFileError } from './engine/uploadLimits';
+import type { HistoryViewMeta } from './components/ReportView';
 
 // Lazy-loaded heavy routes & dashboard components (not included in initial landing bundle)
 const ReportView = lazy(() =>
@@ -31,6 +41,9 @@ const HowItWorksPage = lazy(() =>
 const PrivacyPage = lazy(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
 );
+const HistoryPage = lazy(() =>
+  import('./components/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
 const MiniToolsPage = lazy(() =>
   import('./components/MiniToolsPage').then((m) => ({ default: m.MiniToolsPage }))
 );
@@ -38,7 +51,14 @@ const GuidesPage = lazy(() =>
   import('./components/GuidesPage').then((m) => ({ default: m.GuidesPage }))
 );
 
-type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works' | 'privacy';
+type AppStep =
+  | 'signin'
+  | 'upload'
+  | 'processing'
+  | 'dashboard'
+  | 'history'
+  | 'how-it-works'
+  | 'privacy';
 
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
 const LIVE_USER_STORAGE_KEY = 'autoanalyst-live-user';
@@ -76,6 +96,11 @@ function loadSavedLiveUser(): UserProfile | null {
         name: parsed.name.trim(),
         email: parsed.email.trim(),
         role: parsed.role,
+        photo: isSafeHttpsUrl(parsed.photo) ? parsed.photo.trim() : undefined,
+        authProvider:
+          parsed.authProvider === 'google' || parsed.authProvider === 'form'
+            ? parsed.authProvider
+            : undefined,
       };
     }
     window.localStorage.removeItem(LIVE_USER_STORAGE_KEY);
@@ -164,6 +189,9 @@ export default function App() {
   const [dataset, setDataset] = useState<ParsedDataset | null>(null);
   const [overrides, setOverrides] = useState<Record<string, ColumnType | 'SKIP'>>({});
   const [report, setReport] = useState<AnalysisReport | null>(null);
+  const [activeHistoryMeta, setActiveHistoryMeta] = useState<HistoryViewMeta | null>(null);
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntrySummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(true);
   const [processingFileName, setProcessingFileName] = useState('');
   const [processingStage, setProcessingStage] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -172,6 +200,16 @@ export default function App() {
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
   const analyzerRef = useRef<typeof import('./engine/analyzer')['runAutoAnalysis'] | null>(null);
+
+  const refreshHistory = useCallback(async () => {
+    const items = await listHistorySummaries();
+    setHistoryEntries(items);
+    setHistoryLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
 
   const loadAnalyzer = useCallback(async () => {
     if (!analyzerRef.current) {
@@ -289,10 +327,13 @@ export default function App() {
 
   const isLiveGuest = !isLocalMode && (!user || user.mode === 'local');
   const isGuestSampleActive =
-    isLiveGuest && (dataset?.fileFormat === 'Sample' || report?.fileFormat === 'Sample');
+    isLiveGuest &&
+    (dataset?.fileFormat === 'Sample' ||
+      report?.fileFormat === 'Sample' ||
+      activeHistoryMeta !== null);
 
   // Force-redirect guard: on any non-localhost hostname, never permit local-mode state or unauthenticated own-file workspace access
-  // (Guest exploration of the 3 built-in Sample datasets is permitted; uploading own files & exports remain strictly gated.)
+  // (Guest exploration of the 3 built-in Sample datasets and device History are permitted; uploading own files & exports remain strictly gated.)
   useEffect(() => {
     if (!isLocalHostname()) {
       if (user?.mode === 'local') {
@@ -300,10 +341,13 @@ export default function App() {
       }
       const allowedGuestStep =
         (step === 'processing' || step === 'dashboard') &&
-        (dataset?.fileFormat === 'Sample' || report?.fileFormat === 'Sample');
+        (dataset?.fileFormat === 'Sample' ||
+          report?.fileFormat === 'Sample' ||
+          activeHistoryMeta !== null);
       if (
         (!user || user.mode === 'local') &&
         step !== 'signin' &&
+        step !== 'history' &&
         step !== 'how-it-works' &&
         step !== 'privacy' &&
         !allowedGuestStep
@@ -312,7 +356,7 @@ export default function App() {
         setActiveNav('home');
       }
     }
-  }, [user, step, dataset, report]);
+  }, [user, step, dataset, report, activeHistoryMeta]);
 
   const toggleTheme = () => {
     const root = document.documentElement;
@@ -375,11 +419,13 @@ export default function App() {
     clearProcessingTimer();
     clearGatedToast();
     clearSavedLiveUser();
+    disableGoogleAutoSelect();
     pendingScrollIdRef.current = null;
     setUser(null);
     setDataset(null);
     setOverrides({});
     setReport(null);
+    setActiveHistoryMeta(null);
     setUploadError(null);
     setSignInNotice(null);
     setSignInHighlightKey(0);
@@ -421,21 +467,24 @@ export default function App() {
       setPublicRoute({ kind: 'app' });
     }
 
-    // Dedicated full How It Works and Privacy pages — accessible in both Local and Live modes (even before sign-in)
-    if (target === 'how-it-works' || target === 'privacy') {
+    // Dedicated full History, How It Works, and Privacy pages — accessible in both Local and Live modes (even before sign-in)
+    if (target === 'history' || target === 'how-it-works' || target === 'privacy') {
       clearGatedToast();
       pendingScrollIdRef.current = null;
       setSignInNotice(null);
       setActiveNav(target);
       setStep(target);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (target === 'history') {
+        void refreshHistory();
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
       return;
     }
 
-    // Live mode before sign-in: Home, Contact, Sample Data, and an active guest sample Dashboard are open;
+    // Live mode before sign-in: Home, Contact, Sample Data, History, and an active guest sample / history Dashboard are open;
     // own-file Upload / Analyse remain gated with a clear notice & scroll to sign-in.
     if (isLiveGuest) {
-      if (target === 'dashboard' && report?.fileFormat === 'Sample') {
+      if (target === 'dashboard' && (report?.fileFormat === 'Sample' || activeHistoryMeta !== null)) {
         clearGatedToast();
         pendingScrollIdRef.current = null;
         setSignInNotice(null);
@@ -507,6 +556,7 @@ export default function App() {
     clearProcessingTimer();
     pendingScrollIdRef.current = null;
     setUploadError(null);
+    setActiveHistoryMeta(null);
     setDataset(parsed);
     setOverrides({});
     setProcessingFileName(parsed.fileName);
@@ -538,6 +588,11 @@ export default function App() {
       return;
     }
 
+    // Automatically persist completed analysis to device-only IndexedDB history (signed-in, guest-sample, and local modes)
+    void saveAnalysisToHistory(computedReport).then(() => {
+      void refreshHistory();
+    });
+
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -568,6 +623,43 @@ export default function App() {
         });
       }
     }, stepDelay);
+  };
+
+  const handleOpenHistoryEntry = async (id: string) => {
+    const entry = await getHistoryEntry(id);
+    if (!entry) {
+      void refreshHistory();
+      return;
+    }
+    if (publicRoute.kind !== 'app') {
+      syncHistoryPath('/');
+      setPublicRoute({ kind: 'app' });
+    }
+    clearProcessingTimer();
+    clearGatedToast();
+    pendingScrollIdRef.current = null;
+    setUploadError(null);
+    setDataset(null);
+    setOverrides({});
+    setReport(entry.report);
+    setActiveHistoryMeta({
+      id: entry.id,
+      savedAt: entry.savedAt,
+      summaryOnly: entry.summaryOnly,
+    });
+    setStep('dashboard');
+    setActiveNav('dashboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDeleteHistoryEntry = async (id: string) => {
+    await deleteHistoryEntry(id);
+    setHistoryEntries((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleClearAllHistory = async () => {
+    await clearAllHistory();
+    setHistoryEntries([]);
   };
 
   const handleFileSelected = async (file: File) => {
@@ -632,18 +724,27 @@ export default function App() {
     const nextOverrides = { ...overrides, [colName]: newType };
     setOverrides(nextOverrides);
     const runAutoAnalysis = await loadAnalyzer();
-    setReport(runAutoAnalysis(dataset, nextOverrides));
+    const updatedReport = runAutoAnalysis(dataset, nextOverrides);
+    setReport(updatedReport);
+    void saveAnalysisToHistory(updatedReport).then(() => {
+      void refreshHistory();
+    });
   };
 
   const handleResetOverrides = async () => {
     if (!dataset) return;
     setOverrides({});
     const runAutoAnalysis = await loadAnalyzer();
-    setReport(runAutoAnalysis(dataset, {}));
+    const updatedReport = runAutoAnalysis(dataset, {});
+    setReport(updatedReport);
+    void saveAnalysisToHistory(updatedReport).then(() => {
+      void refreshHistory();
+    });
   };
 
   const effectiveStep: AppStep =
     isLiveGuest &&
+    step !== 'history' &&
     step !== 'how-it-works' &&
     step !== 'privacy' &&
     !((step === 'processing' || step === 'dashboard') && isGuestSampleActive)
@@ -750,6 +851,11 @@ export default function App() {
                   notice={signInNotice}
                   heroAnimateDelay={0.04}
                   highlightSignal={signInHighlightKey}
+                  theme={theme}
+                  historyEntries={historyEntries}
+                  onOpenHistoryEntry={handleOpenHistoryEntry}
+                  onDeleteHistoryEntry={handleDeleteHistoryEntry}
+                  onOpenHistoryPage={() => handleNavigate('history')}
                   onOpenPrivacy={() => handleNavigate('privacy')}
                   onSampleSelected={handleSampleSelected}
                   onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
@@ -760,7 +866,7 @@ export default function App() {
                     setSignInNotice(null);
                     setUploadError(null);
                     setSignInHighlightKey(0);
-                    if (report?.fileFormat === 'Sample') {
+                    if (report?.fileFormat === 'Sample' || activeHistoryMeta !== null) {
                       setStep('dashboard');
                       setActiveNav('dashboard');
                     } else {
@@ -781,12 +887,30 @@ export default function App() {
                   onClearError={() => setUploadError(null)}
                   hasActiveReport={report !== null}
                   heroAnimateDelay={0.04}
+                  historyEntries={historyEntries}
+                  onOpenHistoryEntry={handleOpenHistoryEntry}
+                  onDeleteHistoryEntry={handleDeleteHistoryEntry}
+                  onOpenHistoryPage={() => handleNavigate('history')}
                   onOpenDashboard={() => {
                     setStep('dashboard');
                     setActiveNav('dashboard');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                 />
+              )}
+
+              {publicRoute.kind === 'app' && effectiveStep === 'history' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <HistoryPage
+                    entries={historyEntries}
+                    isLoading={historyLoading}
+                    onOpenEntry={handleOpenHistoryEntry}
+                    onDeleteEntry={handleDeleteHistoryEntry}
+                    onClearAll={handleClearAllHistory}
+                    onStartNewAnalysis={() => handleNavigate('analyse', 'Upload file')}
+                    onExploreSamples={() => handleNavigate('samples', 'Sample Data')}
+                  />
+                </Suspense>
               )}
 
               {publicRoute.kind === 'app' && effectiveStep === 'how-it-works' && (
@@ -822,6 +946,8 @@ export default function App() {
                     isGuestMode={isLiveGuest}
                     onGuestSignIn={() => promptGuestSignIn(false)}
                     onGuestExportAttempt={() => promptGuestSignIn(true)}
+                    historyMeta={activeHistoryMeta}
+                    onOpenHistory={() => handleNavigate('history')}
                     onAnalyseNewFile={() => {
                       if (isLiveGuest) {
                         promptGuestSignIn(true);

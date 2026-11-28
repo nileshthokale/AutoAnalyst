@@ -115,8 +115,8 @@ export function Footer({ onNavigate, onNavigatePath }: FooterProps) {
               Drop a file. Get answers your manager will love.
             </p>
             <p className="text-sm text-[var(--band-secondary)] max-w-[30rem]">
-              Your files are processed on this device and are not stored. Made for analysts,
-              managers and students.
+              Your files are processed on this device and never uploaded to our servers. Made for
+              analysts, managers and students.
             </p>
           </div>
 
@@ -145,6 +145,13 @@ export function Footer({ onNavigate, onNavigatePath }: FooterProps) {
                 className="link-slide min-h-[44px] xl:min-h-0 hover:text-[var(--band-fg)] cursor-pointer"
               >
                 Sample Data
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('history')}
+                className="link-slide min-h-[44px] xl:min-h-0 hover:text-[var(--band-fg)] cursor-pointer"
+              >
+                History
               </button>
               <button
                 type="button"

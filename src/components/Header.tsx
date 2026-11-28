@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isSafeHttpsUrl } from '../engine/googleAuth';
 import type { UserProfile } from '../engine/types';
 
 export type ThemeMode = 'light' | 'dark';
@@ -7,6 +8,7 @@ export type NavTarget =
   | 'dashboard'
   | 'analyse'
   | 'samples'
+  | 'history'
   | 'how-it-works'
   | 'privacy'
   | 'contact'
@@ -29,6 +31,7 @@ const NAV_ITEMS: { id: NavTarget; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'analyse', label: 'Analyse' },
   { id: 'samples', label: 'Sample Data' },
+  { id: 'history', label: 'History' },
   { id: 'how-it-works', label: 'How It Works' },
 ];
 
@@ -49,8 +52,13 @@ export function Header({
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photo]);
 
   useEffect(() => {
     if (!mobileMenuOpen && !userMenuOpen) return;
@@ -116,6 +124,9 @@ export function Header({
   };
 
   const showLiveUser = !isLocalMode && user && user.mode === 'live';
+  const safeUserPhoto =
+    showLiveUser && !avatarFailed && isSafeHttpsUrl(user.photo) ? user.photo : null;
+  const userInitial = showLiveUser && user.name ? user.name.trim().charAt(0).toUpperCase() : 'U';
 
   return (
     <header
@@ -167,9 +178,25 @@ export function Header({
                 aria-expanded={userMenuOpen}
                 aria-haspopup="menu"
                 aria-label={`Account menu for ${user.name}`}
-                className="inline-flex items-center gap-1.5 h-11 px-3 lg:px-3.5 xl:px-4 rounded-full nav-pill-glass text-xs text-[var(--pill-fg)] hover:opacity-85 whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 h-11 pl-2 pr-3 lg:pr-3.5 xl:pr-4 rounded-full nav-pill-glass text-xs text-[var(--pill-fg)] hover:opacity-85 whitespace-nowrap cursor-pointer"
               >
-                <span className="truncate max-w-[96px] lg:max-w-[128px] xl:max-w-[150px]">
+                {safeUserPhoto ? (
+                  <img
+                    src={safeUserPhoto}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="w-6 h-6 rounded-full object-cover shrink-0 border border-[var(--pill-border)]"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-fg)] text-[11px] font-medium inline-flex items-center justify-center shrink-0"
+                  >
+                    {userInitial}
+                  </span>
+                )}
+                <span className="truncate max-w-[92px] lg:max-w-[120px] xl:max-w-[144px]">
                   {user.name}
                 </span>
                 <span
@@ -186,23 +213,44 @@ export function Header({
                 <div
                   role="menu"
                   aria-label="Account options"
-                  className="absolute right-0 mt-2 w-56 nav-pill-glass rounded-[16px] p-2 shadow-lg"
+                  className="absolute right-0 mt-2 w-64 nav-pill-glass rounded-[16px] p-2.5 shadow-lg"
                 >
-                  <div className="px-3 py-2 border-b border-[var(--pill-border)]">
-                    <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
-                      {user.name}
-                    </p>
-                    {user.email && (
-                      <p className="mt-0.5 text-[11px] text-[var(--pill-muted)] truncate">
-                        {user.email}
-                      </p>
+                  <div className="px-2.5 py-2 border-b border-[var(--pill-border)] flex items-center gap-2.5">
+                    {safeUserPhoto ? (
+                      <img
+                        src={safeUserPhoto}
+                        alt={`${user.name} profile photo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-9 h-9 rounded-full object-cover shrink-0 border border-[var(--pill-border)]"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-9 h-9 rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-fg)] text-xs font-medium inline-flex items-center justify-center shrink-0"
+                      >
+                        {userInitial}
+                      </span>
                     )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
+                        {user.name}
+                      </p>
+                      {user.email && (
+                        <p className="mt-0.5 text-[11px] text-[var(--pill-muted)] truncate">
+                          {user.email}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  <p className="px-2.5 pt-2.5 pb-1 text-[11px] text-[var(--pill-muted)] leading-snug">
+                    Your history stays on this device
+                  </p>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={handleSignOutClick}
-                    className="mt-1.5 w-full min-h-[40px] px-3 rounded-[10px] text-left text-xs font-medium text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors flex items-center justify-between cursor-pointer"
+                    className="mt-1 w-full min-h-[40px] px-2.5 rounded-[10px] text-left text-xs font-medium text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors flex items-center justify-between cursor-pointer"
                   >
                     <span>Sign out</span>
                     <span aria-hidden="true" className="opacity-60">
@@ -283,22 +331,45 @@ export function Header({
 
           <div className="mt-2.5 pt-2.5 border-t border-[var(--pill-border)] flex flex-col gap-2">
             {showLiveUser && (
-              <div className="flex items-center justify-between gap-2 px-4 py-1">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
-                    {user.name}
-                  </p>
-                  {user.email && (
-                    <p className="text-[11px] text-[var(--pill-muted)] truncate">{user.email}</p>
-                  )}
+              <div className="px-4 py-1.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {safeUserPhoto ? (
+                      <img
+                        src={safeUserPhoto}
+                        alt={`${user.name} profile photo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--pill-border)]"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-8 h-8 rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-fg)] text-xs font-medium inline-flex items-center justify-center shrink-0"
+                      >
+                        {userInitial}
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
+                        {user.name}
+                      </p>
+                      {user.email && (
+                        <p className="text-[11px] text-[var(--pill-muted)] truncate">{user.email}</p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSignOutClick}
+                    className="min-h-[44px] px-3.5 rounded-full nav-pill-glass text-xs font-medium text-[var(--pill-fg)] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Sign out
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleSignOutClick}
-                  className="min-h-[44px] px-3.5 rounded-full nav-pill-glass text-xs font-medium text-[var(--pill-fg)] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Sign out
-                </button>
+                <p className="text-[11px] text-[var(--pill-muted)]">
+                  Your history stays on this device
+                </p>
               </div>
             )}
             <button

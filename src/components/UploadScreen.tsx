@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import { formatIndianNumber } from '../engine/formatters';
+import type { HistoryEntrySummary } from '../engine/historyStore';
 import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
 import type { SampleDatasetMeta } from '../engine/sampleCatalog';
 import { MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_MB } from '../engine/uploadLimits';
 import { AuroraHero } from './AuroraHero';
+import { HomeHistorySection } from './HomeHistorySection';
 import { MarqueeStrip } from './MarqueeStrip';
 import { ScrollReveal } from './MotionPrimitives';
 import { SeoLandingContent } from './SeoLandingContent';
@@ -17,6 +19,10 @@ interface UploadScreenProps {
   hasActiveReport?: boolean;
   onOpenDashboard?: () => void;
   heroAnimateDelay?: number;
+  historyEntries?: HistoryEntrySummary[];
+  onOpenHistoryEntry?: (id: string) => void;
+  onDeleteHistoryEntry?: (id: string) => void;
+  onOpenHistoryPage?: () => void;
 }
 
 const HOW_IT_WORKS_STEPS = [
@@ -49,6 +55,10 @@ export function UploadScreen({
   hasActiveReport,
   onOpenDashboard,
   heroAnimateDelay = 0.08,
+  historyEntries = [],
+  onOpenHistoryEntry,
+  onDeleteHistoryEntry,
+  onOpenHistoryPage,
 }: UploadScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -391,6 +401,16 @@ export function UploadScreen({
           </div>
         </div>
       </section>
+
+      {/* 4b. Device-only Recent History section (shown only when saved analyses exist) */}
+      {historyEntries.length > 0 && onOpenHistoryEntry && onDeleteHistoryEntry && onOpenHistoryPage && (
+        <HomeHistorySection
+          entries={historyEntries}
+          onOpenEntry={onOpenHistoryEntry}
+          onDeleteEntry={onDeleteHistoryEntry}
+          onOpenHistoryPage={onOpenHistoryPage}
+        />
+      )}
 
       {/* 5. Editorial Three-Step Summary — Full-Height Scene with Giant Numbered Rows */}
       <section
