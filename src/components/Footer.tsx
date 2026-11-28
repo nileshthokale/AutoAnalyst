@@ -4,6 +4,7 @@ import { ScrollReveal } from './MotionPrimitives';
 
 interface FooterProps {
   onNavigate: (target: NavTarget) => void;
+  onNavigatePath?: (path: string) => void;
 }
 
 function formatLocalClock(date: Date): string {
@@ -93,7 +94,17 @@ function FooterClock() {
  * - Live local-time clock updating when visible
  * - © 2026 AutoAnalyst, small text links, and privacy note
  */
-export function Footer({ onNavigate }: FooterProps) {
+export function Footer({ onNavigate, onNavigatePath }: FooterProps) {
+  const handlePathLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string, fallback: NavTarget) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (onNavigatePath) {
+      onNavigatePath(path);
+    } else {
+      onNavigate(fallback);
+    }
+  };
+
   return (
     <footer className="no-print band-contrast pt-14 md:pt-20 xl:pt-28 pb-8 sm:pb-10 xl:pb-12">
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
@@ -142,6 +153,20 @@ export function Footer({ onNavigate }: FooterProps) {
               >
                 How It Works
               </button>
+              <a
+                href="/guides"
+                onClick={(e) => handlePathLink(e, '/guides', 'guides')}
+                className="link-slide min-h-[44px] xl:min-h-0 inline-flex items-center hover:text-[var(--band-fg)] cursor-pointer"
+              >
+                Guides
+              </a>
+              <a
+                href="/tools/histogram-maker"
+                onClick={(e) => handlePathLink(e, '/tools/histogram-maker', 'tools')}
+                className="link-slide min-h-[44px] xl:min-h-0 inline-flex items-center hover:text-[var(--band-fg)] cursor-pointer"
+              >
+                Free tools
+              </a>
               <button
                 type="button"
                 onClick={() => onNavigate('privacy')}

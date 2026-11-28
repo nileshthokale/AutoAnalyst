@@ -1,0 +1,164 @@
+export type MiniToolId =
+  | 'histogram-maker'
+  | 'box-plot-maker'
+  | 'descriptive-statistics-calculator';
+
+export type GuideSlug =
+  | 'how-to-analyze-csv-file-online'
+  | 'how-to-clean-messy-excel-data'
+  | 'what-is-exploratory-data-analysis';
+
+export type PublicPageRoute =
+  | { kind: 'app' }
+  | { kind: 'tool'; toolId: MiniToolId }
+  | { kind: 'guides-index' }
+  | { kind: 'guide'; slug: GuideSlug };
+
+export interface PageSeoMeta {
+  title: string;
+  description: string;
+  canonicalPath: string;
+  ogType: 'website' | 'article';
+}
+
+const SITE_ORIGIN = 'https://autooanalyst.vercel.app';
+
+export const HOME_SEO_META: PageSeoMeta = {
+  title: 'AutoAnalyst — Free Online Data Analysis Tool | Analyze CSV & Excel Automatically',
+  description:
+    'Free online data analysis tool. Upload a CSV or Excel file and get automatic cleaning, charts, insights and a manager-ready dashboard. No coding. Files never leave your device.',
+  canonicalPath: '/',
+  ogType: 'website',
+};
+
+export const MINI_TOOL_META: Record<MiniToolId, PageSeoMeta> = {
+  'histogram-maker': {
+    title: 'Histogram Maker — Free Online Histogram Generator',
+    description:
+      'Free online histogram maker. Paste or upload your data, choose bins and download a clean histogram as PNG. No sign-up, no coding — runs in your browser.',
+    canonicalPath: '/tools/histogram-maker',
+    ogType: 'website',
+  },
+  'box-plot-maker': {
+    title: 'Box Plot Maker — Free Online Box Plot Generator',
+    description:
+      'Free online box plot maker. Paste or upload data to get median, quartiles, IQR and outliers instantly, and download the chart as PNG. No sign-up needed.',
+    canonicalPath: '/tools/box-plot-maker',
+    ogType: 'website',
+  },
+  'descriptive-statistics-calculator': {
+    title: 'Descriptive Statistics Calculator — Mean, Median, SD Online',
+    description:
+      'Free descriptive statistics calculator. Paste or upload data to get mean, median, mode, standard deviation, variance and quartiles instantly. No sign-up, works in your browser.',
+    canonicalPath: '/tools/descriptive-statistics-calculator',
+    ogType: 'website',
+  },
+};
+
+export const GUIDES_INDEX_META: PageSeoMeta = {
+  title: 'Data Analysis Guides — AutoAnalyst',
+  description:
+    'Plain-language guides to analysing CSV files online, cleaning messy Excel spreadsheets, and running exploratory data analysis (EDA) without coding.',
+  canonicalPath: '/guides',
+  ogType: 'website',
+};
+
+export const GUIDE_PAGE_META: Record<GuideSlug, PageSeoMeta> = {
+  'how-to-analyze-csv-file-online': {
+    title: 'How to Analyze a CSV File Online (Free, No Coding)',
+    description:
+      'Learn how to analyze a CSV file online in 5 clear steps — open, clean, classify columns, build charts, and share a report without writing formulas or code.',
+    canonicalPath: '/guides/how-to-analyze-csv-file-online',
+    ogType: 'article',
+  },
+  'how-to-clean-messy-excel-data': {
+    title: 'How to Clean Messy Excel Data: Duplicates, Blanks, ₹ Amounts & Dates',
+    description:
+      'Fix the 6 most common Excel data messes — duplicates, blank cells, ₹ text amounts, mixed dates, totals rows, and spelling drift — manually or automatically.',
+    canonicalPath: '/guides/how-to-clean-messy-excel-data',
+    ogType: 'article',
+  },
+  'what-is-exploratory-data-analysis': {
+    title: "What Is Exploratory Data Analysis (EDA)? A Beginner's Guide",
+    description:
+      'A plain-language beginner guide to exploratory data analysis (EDA): the 4 questions it answers, the 5 checks analysts run, and a worked e-commerce example.',
+    canonicalPath: '/guides/what-is-exploratory-data-analysis',
+    ogType: 'article',
+  },
+};
+
+export function normalizePathname(pathname: string): string {
+  const cleaned = pathname.replace(/\/+$/, '');
+  return cleaned === '' ? '/' : cleaned.toLowerCase();
+}
+
+export function parsePublicRoute(pathname: string): PublicPageRoute {
+  const norm = normalizePathname(pathname);
+
+  if (norm === '/tools/histogram-maker') {
+    return { kind: 'tool', toolId: 'histogram-maker' };
+  }
+  if (norm === '/tools/box-plot-maker') {
+    return { kind: 'tool', toolId: 'box-plot-maker' };
+  }
+  if (norm === '/tools/descriptive-statistics-calculator') {
+    return { kind: 'tool', toolId: 'descriptive-statistics-calculator' };
+  }
+  if (norm === '/guides') {
+    return { kind: 'guides-index' };
+  }
+  if (norm === '/guides/how-to-analyze-csv-file-online') {
+    return { kind: 'guide', slug: 'how-to-analyze-csv-file-online' };
+  }
+  if (norm === '/guides/how-to-clean-messy-excel-data') {
+    return { kind: 'guide', slug: 'how-to-clean-messy-excel-data' };
+  }
+  if (norm === '/guides/what-is-exploratory-data-analysis') {
+    return { kind: 'guide', slug: 'what-is-exploratory-data-analysis' };
+  }
+  return { kind: 'app' };
+}
+
+export function getSeoMetaForRoute(route: PublicPageRoute): PageSeoMeta {
+  if (route.kind === 'tool') return MINI_TOOL_META[route.toolId];
+  if (route.kind === 'guides-index') return GUIDES_INDEX_META;
+  if (route.kind === 'guide') return GUIDE_PAGE_META[route.slug];
+  return HOME_SEO_META;
+}
+
+function setMetaTag(attr: 'name' | 'property', key: string, content: string): void {
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+/**
+ * Synchronizes document title, meta description, canonical URL, Open Graph, and Twitter Card tags
+ * for the active SPA route.
+ */
+export function applyDocumentSeo(meta: PageSeoMeta): void {
+  if (typeof document === 'undefined') return;
+
+  document.title = meta.title;
+  setMetaTag('name', 'description', meta.description);
+  setMetaTag('property', 'og:type', meta.ogType);
+  setMetaTag('property', 'og:title', meta.title);
+  setMetaTag('property', 'og:description', meta.description);
+  setMetaTag('name', 'twitter:title', meta.title);
+  setMetaTag('name', 'twitter:description', meta.description);
+
+  const canonicalUrl = `${SITE_ORIGIN}${meta.canonicalPath}`;
+  setMetaTag('property', 'og:url', canonicalUrl);
+
+  let canonicalLink = document.head.querySelector('link[rel="canonical"]');
+  if (!canonicalLink) {
+    canonicalLink = document.createElement('link');
+    canonicalLink.setAttribute('rel', 'canonical');
+    document.head.appendChild(canonicalLink);
+  }
+  canonicalLink.setAttribute('href', canonicalUrl);
+}

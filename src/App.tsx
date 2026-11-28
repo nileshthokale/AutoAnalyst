@@ -7,6 +7,12 @@ import { Preloader } from './components/Preloader';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { detectLocalMode, isLocalHostname } from './engine/mode';
+import {
+  applyDocumentSeo,
+  getSeoMetaForRoute,
+  parsePublicRoute,
+} from './engine/routes';
+import type { PublicPageRoute } from './engine/routes';
 import { SAMPLE_CATALOG } from './engine/sampleCatalog';
 import type { SampleDatasetMeta } from './engine/sampleCatalog';
 import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './engine/types';
@@ -24,6 +30,12 @@ const HowItWorksPage = lazy(() =>
 );
 const PrivacyPage = lazy(() =>
   import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
+);
+const MiniToolsPage = lazy(() =>
+  import('./components/MiniToolsPage').then((m) => ({ default: m.MiniToolsPage }))
+);
+const GuidesPage = lazy(() =>
+  import('./components/GuidesPage').then((m) => ({ default: m.GuidesPage }))
 );
 
 type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works' | 'privacy';
@@ -126,16 +138,26 @@ export default function App() {
         }
       : loadSavedLiveUser()
   );
+  const [publicRoute, setPublicRoute] = useState<PublicPageRoute>(() =>
+    typeof window !== 'undefined' ? parsePublicRoute(window.location.pathname) : { kind: 'app' }
+  );
   const [step, setStep] = useState<AppStep>(() => {
     if (detectLocalMode()) return 'upload';
     return loadSavedLiveUser() ? 'upload' : 'signin';
   });
-  const [activeNav, setActiveNav] = useState<NavTarget>('home');
+  const [activeNav, setActiveNav] = useState<NavTarget>(() => {
+    if (typeof window === 'undefined') return 'home';
+    const initial = parsePublicRoute(window.location.pathname);
+    if (initial.kind === 'tool') return 'tools';
+    if (initial.kind === 'guides-index' || initial.kind === 'guide') return 'guides';
+    return 'home';
+  });
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const [gatedToast, setGatedToast] = useState<string | null>(null);
   const [signInHighlightKey, setSignInHighlightKey] = useState<number>(0);
   const [showPreloader, setShowPreloader] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (parsePublicRoute(window.location.pathname).kind !== 'app') return false;
     return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
@@ -210,6 +232,60 @@ export default function App() {
       root.classList.remove('dark');
     }
   }, [theme]);
+
+  // Sync per-page <title>, meta description, canonical, and Open Graph tags with active route
+  useEffect(() => {
+    applyDocumentSeo(getSeoMetaForRoute(publicRoute));
+  }, [publicRoute]);
+
+  // Keep browser Back / Forward history in sync for /tools/*, /guides/*, and /
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = parsePublicRoute(window.location.pathname);
+      setPublicRoute(next);
+      if (next.kind === 'tool') {
+        setActiveNav('tools');
+      } else if (next.kind === 'guides-index' || next.kind === 'guide') {
+        setActiveNav('guides');
+      } else {
+        setActiveNav('home');
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const syncHistoryPath = useCallback((path: string) => {
+    if (typeof window === 'undefined') return;
+    const preserveSearch =
+      isLocalHostname() && window.location.search.includes('mode=live') ? '?mode=live' : '';
+    const nextUrl = `${path}${preserveSearch}`;
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', nextUrl);
+    }
+  }, []);
+
+  const navigateToPath = useCallback(
+    (path: string) => {
+      clearProcessingTimer();
+      clearGatedToast();
+      pendingScrollIdRef.current = null;
+      setSignInNotice(null);
+      syncHistoryPath(path);
+      const nextRoute = parsePublicRoute(path);
+      setPublicRoute(nextRoute);
+      if (nextRoute.kind === 'tool') {
+        setActiveNav('tools');
+      } else if (nextRoute.kind === 'guides-index' || nextRoute.kind === 'guide') {
+        setActiveNav('guides');
+      } else {
+        setActiveNav('home');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [clearGatedToast, syncHistoryPath]
+  );
 
   const isLiveGuest = !isLocalMode && (!user || user.mode === 'local');
   const isGuestSampleActive =
@@ -330,6 +406,21 @@ export default function App() {
   const handleNavigate = (target: NavTarget, featureLabel?: string) => {
     clearProcessingTimer();
 
+    if (target === 'guides') {
+      navigateToPath('/guides');
+      return;
+    }
+    if (target === 'tools') {
+      navigateToPath('/tools/histogram-maker');
+      return;
+    }
+
+    const leavingPublicRoute = publicRoute.kind !== 'app';
+    if (leavingPublicRoute) {
+      syncHistoryPath('/');
+      setPublicRoute({ kind: 'app' });
+    }
+
     // Dedicated full How It Works and Privacy pages — accessible in both Local and Live modes (even before sign-in)
     if (target === 'how-it-works' || target === 'privacy') {
       clearGatedToast();
@@ -354,7 +445,7 @@ export default function App() {
         return;
       }
 
-      const changingStep = step !== 'signin';
+      const changingStep = leavingPublicRoute || step !== 'signin';
       setStep('signin');
       setActiveNav(target === 'samples' ? 'samples' : 'home');
 
@@ -393,7 +484,7 @@ export default function App() {
       return;
     }
 
-    const changingStep = step !== 'upload';
+    const changingStep = leavingPublicRoute || step !== 'upload';
     setStep('upload');
     if (target === 'home') {
       pendingScrollIdRef.current = null;
@@ -526,6 +617,10 @@ export default function App() {
   };
 
   const handleSampleSelected = async (sample: SampleDatasetMeta) => {
+    if (publicRoute.kind !== 'app') {
+      syncHistoryPath('/');
+      setPublicRoute({ kind: 'app' });
+    }
     setUploadError(null);
     const { buildSampleById } = await import('./engine/samples');
     const parsed = buildSampleById(sample.id);
@@ -556,11 +651,17 @@ export default function App() {
       : step;
 
   const screenKey =
-    effectiveStep === 'dashboard'
-      ? report
-        ? `dashboard-${report.id}`
-        : 'dashboard-empty'
-      : effectiveStep;
+    publicRoute.kind === 'tool'
+      ? `tool-${publicRoute.toolId}`
+      : publicRoute.kind === 'guides-index'
+        ? 'guides-index'
+        : publicRoute.kind === 'guide'
+          ? `guide-${publicRoute.slug}`
+          : effectiveStep === 'dashboard'
+            ? report
+              ? `dashboard-${report.id}`
+              : 'dashboard-empty'
+            : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -577,7 +678,9 @@ export default function App() {
   }, [screenKey]);
 
   const isFirstHomePreloader =
-    showPreloader && (effectiveStep === 'upload' || effectiveStep === 'signin');
+    publicRoute.kind === 'app' &&
+    showPreloader &&
+    (effectiveStep === 'upload' || effectiveStep === 'signin');
 
   return (
     <div className="min-h-screen flex flex-col band-primary">
@@ -620,7 +723,29 @@ export default function App() {
 
       <div className="flex-1">
         <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
-              {effectiveStep === 'signin' && (
+              {publicRoute.kind === 'tool' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <MiniToolsPage
+                    toolId={publicRoute.toolId}
+                    onNavigatePath={navigateToPath}
+                    onAnalyzeFullFile={() => handleNavigate('analyse', 'Upload file')}
+                    onExploreSamples={() => handleNavigate('samples', 'Sample Data')}
+                  />
+                </Suspense>
+              )}
+
+              {(publicRoute.kind === 'guides-index' || publicRoute.kind === 'guide') && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <GuidesPage
+                    slug={publicRoute.kind === 'guide' ? publicRoute.slug : undefined}
+                    onNavigatePath={navigateToPath}
+                    onAnalyzeFullFile={() => handleNavigate('analyse', 'Upload file')}
+                    onOpenSample={handleSampleSelected}
+                  />
+                </Suspense>
+              )}
+
+              {publicRoute.kind === 'app' && effectiveStep === 'signin' && (
                 <SignInScreen
                   notice={signInNotice}
                   heroAnimateDelay={0.04}
@@ -647,7 +772,7 @@ export default function App() {
                 />
               )}
 
-              {effectiveStep === 'upload' && (
+              {publicRoute.kind === 'app' && effectiveStep === 'upload' && (
                 <UploadScreen
                   onFileSelected={handleFileSelected}
                   onPasteData={handlePasteData}
@@ -664,7 +789,7 @@ export default function App() {
                 />
               )}
 
-              {effectiveStep === 'how-it-works' && (
+              {publicRoute.kind === 'app' && effectiveStep === 'how-it-works' && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <HowItWorksPage
                     onTrySampleData={() => handleNavigate('samples', 'Sample Data')}
@@ -672,13 +797,13 @@ export default function App() {
                 </Suspense>
               )}
 
-              {effectiveStep === 'privacy' && (
+              {publicRoute.kind === 'app' && effectiveStep === 'privacy' && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <PrivacyPage />
                 </Suspense>
               )}
 
-              {effectiveStep === 'processing' && (
+              {publicRoute.kind === 'app' && effectiveStep === 'processing' && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <ProcessingScreen
                     fileName={processingFileName}
@@ -687,7 +812,7 @@ export default function App() {
                 </Suspense>
               )}
 
-              {effectiveStep === 'dashboard' && report && (
+              {publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report && (
                 <Suspense fallback={<LazyRouteFallback />}>
                   <ReportView
                     report={report}
@@ -711,7 +836,7 @@ export default function App() {
                 </Suspense>
               )}
 
-              {effectiveStep === 'dashboard' && !report && (
+              {publicRoute.kind === 'app' && effectiveStep === 'dashboard' && !report && (
                 <main>
                   <section className="band-primary pt-24 sm:pt-40 pb-16 sm:pb-36">
                     <div className="max-w-[1280px] mx-auto px-4 sm:px-10">
@@ -755,7 +880,7 @@ export default function App() {
         </div>
       </div>
 
-      <Footer onNavigate={handleNavigate} />
+      <Footer onNavigate={handleNavigate} onNavigatePath={navigateToPath} />
     </div>
   );
 }
