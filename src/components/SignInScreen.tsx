@@ -90,8 +90,8 @@ export function SignInScreen({
                 Ready to analyse your own spreadsheet?
               </h2>
               <p className="mt-3 text-sm sm:text-base text-[#C5C0B5] leading-relaxed">
-                Sign in with Google or email — no password, no card, takes 10 seconds. Your files
-                stay in your browser and are never uploaded.
+                Sign in with Google or create a free email account — no card required, takes 10
+                seconds. Your files stay in your browser and are never uploaded.
                 {onOpenPrivacy && (
                   <>
                     {' '}

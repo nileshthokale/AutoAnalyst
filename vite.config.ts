@@ -34,14 +34,23 @@ export default defineConfig(({ command }) => {
           }
         },
       },
-      // Dev-only middleware so /api/register invokes api/register.ts instead of Vite's SPA HTML fallback
+      // Dev-only middleware so /api/* routes invoke project-root api/*.ts instead of Vite's SPA HTML fallback
       {
-        name: 'dev-api-register',
+        name: 'dev-api-routes',
         apply: 'serve',
         configureServer(server) {
+          const allowedEndpoints = new Set([
+            '/api/register',
+            '/api/signup',
+            '/api/verify-otp',
+            '/api/resend-otp',
+            '/api/login',
+            '/api/forgot',
+            '/api/reset',
+          ]);
           server.middlewares.use(async (req, res, next) => {
             const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
-            if (urlPath !== '/api/register') {
+            if (!allowedEndpoints.has(urlPath)) {
               next();
               return;
             }
@@ -59,7 +68,7 @@ export default defineConfig(({ command }) => {
                 });
               }
               const rawBody = chunks.length > 0 ? Buffer.concat(chunks).toString('utf-8') : undefined;
-              const mod = await server.ssrLoadModule('/api/register.ts');
+              const mod = await server.ssrLoadModule(`${urlPath}.ts`);
               let statusCode = 200;
               const apiRes = {
                 setHeader(name: string, value: string) {

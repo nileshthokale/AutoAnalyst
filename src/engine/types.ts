@@ -302,5 +302,5 @@ export interface UserProfile {
   email: string;
   role: 'Student' | 'Data Analyst' | 'Business';
   photo?: string;
-  authProvider?: 'google' | 'form';
+  authProvider?: 'google' | 'email' | 'form';
 }

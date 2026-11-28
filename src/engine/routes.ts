@@ -11,6 +11,7 @@ export type GuideSlug =
 export type PublicPageRoute =
   | { kind: 'app' }
   | { kind: 'login' }
+  | { kind: 'reset-password' }
   | { kind: 'tool'; toolId: MiniToolId }
   | { kind: 'guides-index' }
   | { kind: 'guide'; slug: GuideSlug }
@@ -46,8 +47,16 @@ export const NOT_FOUND_SEO_META: PageSeoMeta = {
 export const LOGIN_SEO_META: PageSeoMeta = {
   title: 'Sign in — AutoAnalyst',
   description:
-    'Sign in or create your free AutoAnalyst account automatically with Google or your name and email. No password required.',
+    'Sign in with Google or create your free AutoAnalyst email account.',
   canonicalPath: '/login',
+  ogType: 'website',
+  robots: 'noindex, nofollow',
+};
+
+export const RESET_PASSWORD_SEO_META: PageSeoMeta = {
+  title: 'Reset password — AutoAnalyst',
+  description: 'Set a new password for your AutoAnalyst account.',
+  canonicalPath: '/reset-password',
   ogType: 'website',
   robots: 'noindex, nofollow',
 };
@@ -122,6 +131,9 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
   if (norm === '/login') {
     return { kind: 'login' };
   }
+  if (norm === '/reset-password') {
+    return { kind: 'reset-password' };
+  }
   if (norm === '/tools/histogram-maker') {
     return { kind: 'tool', toolId: 'histogram-maker' };
   }
@@ -148,6 +160,7 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
 
 export function getSeoMetaForRoute(route: PublicPageRoute): PageSeoMeta {
   if (route.kind === 'login') return LOGIN_SEO_META;
+  if (route.kind === 'reset-password') return RESET_PASSWORD_SEO_META;
   if (route.kind === 'tool') return MINI_TOOL_META[route.toolId];
   if (route.kind === 'guides-index') return GUIDES_INDEX_META;
   if (route.kind === 'guide') return GUIDE_PAGE_META[route.slug];

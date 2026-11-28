@@ -236,11 +236,16 @@ export function PrivacyPage() {
                   history are never sent to this database — they stay on your device.
                 </p>
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
-                  If you use the name-and-email option instead, those details (name, email and role)
-                  are kept in your browser for your session and stored in our database as described
-                  above. Signing out clears your sign-in session right away, while your saved
-                  analysis history remains on this device until you delete it. In every case, we
-                  never see, receive, or store the files you analyse or the results you generate.
+                  If you create an account with a password, the password is stored scrambled
+                  (hashed) — it can never be read back, by anyone, including the site owner. When
+                  you create an account, we email you a one-time verification code through Resend,
+                  our email provider, to confirm the email is yours. Password reset links are also
+                  sent by Resend; a reset link works once and expires in 1 hour.
+                </p>
+                <p className="type-body text-[#D8D3C8] max-w-[44rem]">
+                  Signing out clears your sign-in session right away, while your saved analysis
+                  history remains on this device until you delete it. In every case, we never see,
+                  receive, or store the files you analyse or the results you generate.
                 </p>
               </div>
             </ScrollReveal>

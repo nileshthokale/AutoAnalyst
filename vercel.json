@@ -5,6 +5,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/reset-password",
+      "destination": "/index.html"
+    },
+    {
       "source": "/tools/(.*)",
       "destination": "/index.html"
     },

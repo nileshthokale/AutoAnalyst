@@ -6,6 +6,7 @@ import { HeroBlock, HeroLines } from './components/MotionPrimitives';
 import { LoginPage } from './components/LoginPage';
 import { NotFoundPage } from './components/NotFoundPage';
 import { Preloader } from './components/Preloader';
+import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
@@ -140,7 +141,9 @@ function loadSavedLiveUser(): UserProfile | null {
         role: parsed.role,
         photo: isSafeHttpsUrl(parsed.photo) ? parsed.photo.trim() : undefined,
         authProvider:
-          parsed.authProvider === 'google' || parsed.authProvider === 'form'
+          parsed.authProvider === 'google' ||
+          parsed.authProvider === 'email' ||
+          parsed.authProvider === 'form'
             ? parsed.authProvider
             : undefined,
       };
@@ -381,7 +384,7 @@ export default function App() {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
+      } else if (next.kind !== 'login' && next.kind !== 'reset-password' && next.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -411,7 +414,11 @@ export default function App() {
         setActiveNav('tools');
       } else if (nextRoute.kind === 'guides-index' || nextRoute.kind === 'guide') {
         setActiveNav('guides');
-      } else if (nextRoute.kind !== 'login' && nextRoute.kind !== 'not-found') {
+      } else if (
+        nextRoute.kind !== 'login' &&
+        nextRoute.kind !== 'reset-password' &&
+        nextRoute.kind !== 'not-found'
+      ) {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -553,7 +560,9 @@ export default function App() {
 
   const handleLoginComplete = (profile: UserProfile) => {
     saveLiveUser(profile);
-    registerUserInBackground(profile);
+    if (profile.authProvider === 'google') {
+      registerUserInBackground(profile);
+    }
     clearGatedToast();
     setUser(profile);
     setLoginNotice(null);
@@ -565,7 +574,11 @@ export default function App() {
 
     if (target?.kind === 'public-path') {
       const destRoute = parsePublicRoute(target.pathname);
-      if (destRoute.kind !== 'login' && destRoute.kind !== 'not-found') {
+      if (
+        destRoute.kind !== 'login' &&
+        destRoute.kind !== 'reset-password' &&
+        destRoute.kind !== 'not-found'
+      ) {
         syncHistoryPath(target.pathname, true);
         setPublicRoute(destRoute);
         setStep('upload');
@@ -977,17 +990,19 @@ export default function App() {
       ? `not-found-${publicRoute.pathname}`
       : publicRoute.kind === 'login'
         ? 'login'
-        : publicRoute.kind === 'tool'
-          ? `tool-${publicRoute.toolId}`
-          : publicRoute.kind === 'guides-index'
-            ? 'guides-index'
-            : publicRoute.kind === 'guide'
-              ? `guide-${publicRoute.slug}`
-              : effectiveStep === 'dashboard'
-                ? report
-                  ? `dashboard-${report.id}`
-                  : 'dashboard-empty'
-                : effectiveStep;
+        : publicRoute.kind === 'reset-password'
+          ? 'reset-password'
+          : publicRoute.kind === 'tool'
+            ? `tool-${publicRoute.toolId}`
+            : publicRoute.kind === 'guides-index'
+              ? 'guides-index'
+              : publicRoute.kind === 'guide'
+                ? `guide-${publicRoute.slug}`
+                : effectiveStep === 'dashboard'
+                  ? report
+                    ? `dashboard-${report.id}`
+                    : 'dashboard-empty'
+                  : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -1015,7 +1030,13 @@ export default function App() {
       <Header
         theme={theme}
         onToggleTheme={toggleTheme}
-        activeNav={publicRoute.kind === 'not-found' || publicRoute.kind === 'login' ? null : activeNav}
+        activeNav={
+          publicRoute.kind === 'not-found' ||
+          publicRoute.kind === 'login' ||
+          publicRoute.kind === 'reset-password'
+            ? null
+            : activeNav
+        }
         onNavigate={handleNavigate}
         onOpenLogin={() => openLoginPage()}
         onSignOut={handleSignOut}
@@ -1066,6 +1087,10 @@ export default function App() {
                   onOpenPrivacy={() => handleNavigate('privacy')}
                   onComplete={handleLoginComplete}
                 />
+              )}
+
+              {publicRoute.kind === 'reset-password' && (
+                <ResetPasswordPage onGoToLogin={() => openLoginPage()} />
               )}
 
               {publicRoute.kind === 'tool' && (
