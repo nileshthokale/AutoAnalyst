@@ -11,6 +11,8 @@ interface ColumnExplorerSectionProps {
   onResetOverrides: () => void;
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
+  showColumnExplorer?: boolean;
+  showDataPreview?: boolean;
 }
 
 const TYPE_STYLE: Record<ColumnType | 'SKIP', string> = {
@@ -34,6 +36,8 @@ export function ColumnExplorerSection({
   onResetOverrides,
   bandClass = 'band-primary',
   sectionNumber = '06',
+  showColumnExplorer = true,
+  showDataPreview = true,
 }: ColumnExplorerSectionProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [visibleRowCount, setVisibleRowCount] = useState(12);
@@ -80,9 +84,25 @@ export function ColumnExplorerSection({
     });
   };
 
+  if (!showColumnExplorer && !showDataPreview) return null;
+
   const previewRows = report.cleanedRows.slice(0, visibleRowCount);
   const hasMoreRows = visibleRowCount < report.cleanedRows.length;
   const hasOverrides = Object.keys(overrides).length > 0;
+
+  const headingLabel =
+    showColumnExplorer && showDataPreview
+      ? 'Column Explorer & Full Data Preview'
+      : showColumnExplorer
+        ? 'Column Explorer'
+        : 'Full Data Preview';
+
+  const kickerLabel =
+    showColumnExplorer && showDataPreview
+      ? `${sectionNumber} · Column Explorer & Data Preview · ${report.columns.length} columns`
+      : showColumnExplorer
+        ? `${sectionNumber} · Column Explorer · ${report.columns.length} columns`
+        : `${sectionNumber} · Data Preview · ${formatIndianNumber(report.rowCountClean)} rows`;
 
   return (
     <section
@@ -93,15 +113,16 @@ export function ColumnExplorerSection({
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
         <ScrollReveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 sm:gap-8">
           <div className="max-w-[48rem]">
-            <p className="meta-key mb-4">
-              {sectionNumber} · Column Explorer &amp; Data Preview · {report.columns.length} columns
-            </p>
+            <p className="meta-key mb-4">{kickerLabel}</p>
             <h2 id="heading-explorer" className="type-section">
-              Column Explorer &amp; Full Data Preview
+              {headingLabel}
             </h2>
             <p className="mt-4 sm:mt-5 type-body text-[var(--band-secondary)]">
-              Inspect every cleaned row and column confidence score, or tap any column type to
-              change it and recalculate the dashboard.
+              {showColumnExplorer && showDataPreview
+                ? 'Inspect every cleaned row and column confidence score, or tap any column type to change it and recalculate the dashboard.'
+                : showColumnExplorer
+                  ? 'Inspect detected column types and confidence scores, or tap any type to override it and recalculate the dashboard.'
+                  : 'Inspect the cleaned rows prepared from your file.'}
             </p>
           </div>
 
@@ -218,93 +239,97 @@ export function ColumnExplorerSection({
                               {col.label}
                             </div>
 
-                            <div className="mt-3">
-                              {isEditing ? (
-                                <select
-                                  aria-label={`Change column type for ${col.name}`}
-                                  value={col.skipped ? 'SKIP' : col.type}
-                                  autoFocus
-                                  onBlur={() => setEditingCol(null)}
-                                  onChange={(e) => {
-                                    onOverrideColumn(
-                                      col.name,
-                                      e.target.value as ColumnType | 'SKIP'
-                                    );
-                                    setEditingCol(null);
-                                  }}
-                                  className="w-full h-11 xl:h-9 px-2.5 rounded-[8px] bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)] text-xs"
-                                >
-                                  {ALL_COLUMN_TYPES.map((t) => (
-                                    <option key={t} value={t}>
-                                      {t}
-                                    </option>
-                                  ))}
-                                  <option value="SKIP">Skip column</option>
-                                </select>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingCol(col.name)}
-                                  title="Click to change column type and regenerate report"
-                                  className={`inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-3 py-1 rounded-full text-xs transition-opacity duration-200 hover:opacity-75 whitespace-nowrap cursor-pointer ${TYPE_STYLE[activeKey]}`}
-                                >
-                                  <span>{col.skipped ? 'Skipped' : col.type}</span>
-                                  <span className="tabular-nums opacity-75">
-                                    {col.confidence}%
-                                  </span>
-                                </button>
-                              )}
-                            </div>
+                            {showColumnExplorer && (
+                              <div className="mt-3">
+                                {isEditing ? (
+                                  <select
+                                    aria-label={`Change column type for ${col.name}`}
+                                    value={col.skipped ? 'SKIP' : col.type}
+                                    autoFocus
+                                    onBlur={() => setEditingCol(null)}
+                                    onChange={(e) => {
+                                      onOverrideColumn(
+                                        col.name,
+                                        e.target.value as ColumnType | 'SKIP'
+                                      );
+                                      setEditingCol(null);
+                                    }}
+                                    className="w-full h-11 xl:h-9 px-2.5 rounded-[8px] bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)] text-xs"
+                                  >
+                                    {ALL_COLUMN_TYPES.map((t) => (
+                                      <option key={t} value={t}>
+                                        {t}
+                                      </option>
+                                    ))}
+                                    <option value="SKIP">Skip column</option>
+                                  </select>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCol(col.name)}
+                                    title="Click to change column type and regenerate report"
+                                    className={`inline-flex items-center gap-2 min-h-[44px] xl:min-h-0 px-3 py-1 rounded-full text-xs transition-opacity duration-200 hover:opacity-75 whitespace-nowrap cursor-pointer ${TYPE_STYLE[activeKey]}`}
+                                  >
+                                    <span>{col.skipped ? 'Skipped' : col.type}</span>
+                                    <span className="tabular-nums opacity-75">
+                                      {col.confidence}%
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </th>
                         );
                       })}
                     </tr>
                   </thead>
-                  <tbody>
-                    {previewRows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className={`border-b border-[var(--line-hairline)] last:border-b-0 ${
-                          rIdx % 2 === 0
-                            ? 'bg-[var(--band-alt)]'
-                            : 'bg-[var(--band-bg)]'
-                        }`}
-                      >
-                        <td className="px-4 py-3.5 text-xs text-[var(--band-muted)] tabular-nums">
-                          {rIdx + 1}
-                        </td>
-                        {report.columns.map((col) => {
-                          const cell = row[col.name];
-                          const isNum = typeof cell === 'number';
-                          const textVal =
-                            cell === null || cell === undefined ? 'blank' : String(cell);
-                          return (
-                            <td
-                              key={col.name}
-                              title={textVal}
-                              className={`px-4 py-3.5 whitespace-nowrap max-w-[220px] truncate ${
-                                isNum ? 'tabular-nums text-right' : ''
-                              } ${
-                                cell === null || cell === undefined
-                                  ? 'text-[var(--band-muted)] italic'
-                                  : col.skipped
-                                    ? 'text-[var(--band-muted)]'
-                                    : 'text-[var(--band-fg)]'
-                              }`}
-                            >
-                              {textVal}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
+                  {showDataPreview && (
+                    <tbody>
+                      {previewRows.map((row, rIdx) => (
+                        <tr
+                          key={rIdx}
+                          className={`border-b border-[var(--line-hairline)] last:border-b-0 ${
+                            rIdx % 2 === 0
+                              ? 'bg-[var(--band-alt)]'
+                              : 'bg-[var(--band-bg)]'
+                          }`}
+                        >
+                          <td className="px-4 py-3.5 text-xs text-[var(--band-muted)] tabular-nums">
+                            {rIdx + 1}
+                          </td>
+                          {report.columns.map((col) => {
+                            const cell = row[col.name];
+                            const isNum = typeof cell === 'number';
+                            const textVal =
+                              cell === null || cell === undefined ? 'blank' : String(cell);
+                            return (
+                              <td
+                                key={col.name}
+                                title={textVal}
+                                className={`px-4 py-3.5 whitespace-nowrap max-w-[220px] truncate ${
+                                  isNum ? 'tabular-nums text-right' : ''
+                                } ${
+                                  cell === null || cell === undefined
+                                    ? 'text-[var(--band-muted)] italic'
+                                    : col.skipped
+                                      ? 'text-[var(--band-muted)]'
+                                      : 'text-[var(--band-fg)]'
+                                }`}
+                              >
+                                {textVal}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  )}
                 </table>
               </div>
             </div>
 
             {/* Full Data Preview row controls */}
-            {report.cleanedRows.length > 12 && (
+            {showDataPreview && report.cleanedRows.length > 12 && (
               <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
                 {hasMoreRows && (
                   <button

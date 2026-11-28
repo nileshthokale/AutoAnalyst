@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { isLocalHostname } from '../engine/mode';
 import type { UserProfile } from '../engine/types';
 import { AuroraHero } from './AuroraHero';
 import { MarqueeStrip } from './MarqueeStrip';
@@ -9,6 +10,8 @@ interface SignInScreenProps {
   notice?: string | null;
   heroAnimateDelay?: number;
   onOpenPrivacy?: () => void;
+  onContinueLocal?: () => void;
+  highlightSignal?: number;
 }
 
 const ROLES: UserProfile['role'][] = ['Student', 'Data Analyst', 'Business'];
@@ -39,26 +42,59 @@ export function SignInScreen({
   notice,
   heroAnimateDelay = 0.08,
   onOpenPrivacy,
+  onContinueLocal,
+  highlightSignal = 0,
 }: SignInScreenProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserProfile['role']>('Data Analyst');
   const [error, setError] = useState<string | null>(null);
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null);
+  const [isHighlighted, setIsHighlighted] = useState(false);
+
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!highlightSignal) return;
+    setIsHighlighted(true);
+    const timer = window.setTimeout(() => {
+      setIsHighlighted(false);
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [highlightSignal]);
 
   const handleGoogleSignIn = () => {
-    onComplete({
-      mode: 'live',
-      name: name.trim() || 'Alex Sharma',
-      email: email.trim() || 'alex.sharma@workspace.in',
-      role,
+    setError(null);
+    setGoogleNotice(
+      'Google sign-in is coming soon. For now, continue with your name and email below — it takes 10 seconds.'
+    );
+    window.requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      nameInputRef.current?.focus({ preventScroll: true });
     });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim() || 'Demo User';
-    const trimmedEmail = email.trim() || 'demo@autoanalyst.local';
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+
+    if (!trimmedName) {
+      setError('Please enter your name to continue.');
+      nameInputRef.current?.focus();
+      return;
+    }
+
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address to continue.');
+      emailInputRef.current?.focus();
+      return;
+    }
+
     setError(null);
+    setGoogleNotice(null);
     onComplete({
       mode: 'live',
       name: trimmedName,
@@ -87,10 +123,17 @@ export function SignInScreen({
       {/* 3. Sign-in Workspace Section — Full-Height Scene (10–12rem desktop padding, 6–8rem tablet, ~4rem mobile) & Rounded 24px Editorial Panels */}
       <section
         id="section-signin"
+        data-highlighted={isHighlighted ? 'true' : 'false'}
         className="band-primary min-h-0 xl:min-h-[92svh] flex flex-col justify-center py-16 md:py-24 lg:py-32 xl:py-48 scroll-mt-12"
       >
         <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+          <div
+            className={`grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch rounded-[28px] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              isHighlighted
+                ? 'ring-2 ring-[var(--band-inv-bg)]/45 shadow-[0_0_0_8px_rgba(108,206,224,0.22),0_18px_48px_-14px_rgba(17,17,20,0.18)] dark:shadow-[0_0_0_8px_rgba(123,220,235,0.24),0_18px_48px_-14px_rgba(0,0,0,0.5)]'
+                : 'ring-0 shadow-none'
+            }`}
+          >
             {/* Left: Atmospheric Dark Panel with Cream Didone Serif Statement */}
             <ScrollReveal className="lg:col-span-5 atmospheric-panel rounded-[24px] p-6 md:p-10 xl:p-14 flex flex-col justify-between">
               <div>
@@ -128,19 +171,19 @@ export function SignInScreen({
               <p className="meta-key mb-3 sm:mb-4">Sign In</p>
               <h2 className="type-section">Continue to AutoAnalyst</h2>
               <p className="mt-3 sm:mt-4 type-body text-[var(--band-secondary)]">
-                Sign in with Google or enter your basic details below to open the workspace.
+                Enter your basic details below to open the workspace.
               </p>
 
               {notice && (
                 <div
                   role="status"
-                  className="mt-6 p-4 rounded-[12px] bg-[var(--band-alt-2)] text-[var(--band-fg)] text-sm"
+                  className="mt-6 p-4 rounded-[12px] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] text-[var(--band-fg)] text-sm"
                 >
                   {notice}
                 </div>
               )}
 
-              {/* Sign in with Google button */}
+              {/* Sign in with Google button (honest coming-soon notice) */}
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
@@ -163,9 +206,19 @@ export function SignInScreen({
                 </span>
               </button>
 
-              <p className="my-6 sm:my-8 meta-key">Or continue with basic details</p>
+              {googleNotice && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mt-4 p-4 rounded-[12px] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] text-[var(--band-fg)] text-sm leading-relaxed"
+                >
+                  {googleNotice}
+                </div>
+              )}
 
-              <form onSubmit={handleSubmit} noValidate className="space-y-5 sm:space-y-6">
+              <p className="my-6 sm:my-8 meta-key">Continue with basic details</p>
+
+              <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5 sm:space-y-6">
                 <div>
                   <label
                     htmlFor="signin-name"
@@ -174,6 +227,7 @@ export function SignInScreen({
                     Your name
                   </label>
                   <input
+                    ref={nameInputRef}
                     id="signin-name"
                     type="text"
                     value={name}
@@ -194,6 +248,7 @@ export function SignInScreen({
                     Work or student email
                   </label>
                   <input
+                    ref={emailInputRef}
                     id="signin-email"
                     type="email"
                     value={email}
@@ -254,6 +309,18 @@ export function SignInScreen({
                   </span>
                 </button>
               </form>
+
+              {onContinueLocal && isLocalHostname() && (
+                <div className="mt-5 text-center">
+                  <button
+                    type="button"
+                    onClick={onContinueLocal}
+                    className="min-h-[44px] px-3 text-sm text-[var(--band-secondary)] hover:text-[var(--band-fg)] link-slide inline-flex items-center justify-center cursor-pointer"
+                  >
+                    Continue without signing in →
+                  </button>
+                </div>
+              )}
             </ScrollReveal>
           </div>
         </div>

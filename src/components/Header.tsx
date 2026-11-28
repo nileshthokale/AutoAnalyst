@@ -8,7 +8,8 @@ interface HeaderProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   activeNav: NavTarget;
-  onNavigate: (target: NavTarget) => void;
+  onNavigate: (target: NavTarget, featureLabel?: string) => void;
+  onSignOut?: () => void;
   isLocalMode: boolean;
   user: UserProfile | null;
   hasActiveReport?: boolean;
@@ -24,7 +25,7 @@ const NAV_ITEMS: { id: NavTarget; label: string }[] = [
 
 /**
  * Floating translucent pill navigation modelled on matteosrr.webflow.io:
- * - Desktop (>=md): Left wordmark pill, Centre links pill, Right theme + primary action pill
+ * - Desktop (>=md): Left wordmark pill, Centre links pill, Right theme + user pill + primary action pill
  * - Mobile (<md): Single-row floating pill bar (wordmark + theme + Menu pill) with collapsible glass dropdown (>=44px tap targets)
  */
 export function Header({
@@ -32,21 +33,31 @@ export function Header({
   onToggleTheme,
   activeNav,
   onNavigate,
+  onSignOut,
   isLocalMode,
   user,
   hasActiveReport = false,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!mobileMenuOpen && !userMenuOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setUserMenuOpen(false);
+      }
     };
     const handleClickOutside = (e: MouseEvent) => {
-      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (mobileMenuOpen && headerRef.current && !headerRef.current.contains(target)) {
         setMobileMenuOpen(false);
+      }
+      if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setUserMenuOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -55,7 +66,14 @@ export function Header({
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, userMenuOpen]);
+
+  // Close user menu automatically when user signs out
+  useEffect(() => {
+    if (!user) {
+      setUserMenuOpen(false);
+    }
+  }, [user]);
 
   const primaryActionLabel =
     activeNav === 'dashboard'
@@ -66,19 +84,29 @@ export function Header({
 
   const handlePrimaryAction = () => {
     setMobileMenuOpen(false);
+    setUserMenuOpen(false);
     if (activeNav === 'dashboard') {
-      onNavigate('analyse');
+      onNavigate('analyse', 'Analyse');
     } else if (hasActiveReport) {
-      onNavigate('dashboard');
+      onNavigate('dashboard', 'Dashboard');
     } else {
-      onNavigate('analyse');
+      onNavigate('analyse', 'Upload file');
     }
   };
 
   const handleNavClick = (target: NavTarget) => {
     setMobileMenuOpen(false);
+    setUserMenuOpen(false);
     onNavigate(target);
   };
+
+  const handleSignOutClick = () => {
+    setMobileMenuOpen(false);
+    setUserMenuOpen(false);
+    onSignOut?.();
+  };
+
+  const showLiveUser = !isLocalMode && user && user.mode === 'live';
 
   return (
     <header
@@ -120,12 +148,61 @@ export function Header({
           })}
         </nav>
 
-        {/* Right floating cluster: theme pill + solid dark primary action pill (Tablet/Desktop) / Menu toggle (Mobile) */}
+        {/* Right floating cluster: user menu pill + theme pill + solid dark primary action pill (Tablet/Desktop) / Menu toggle (Mobile) */}
         <div className="pointer-events-auto flex items-center gap-1.5 xl:gap-2 shrink-0">
-          {!isLocalMode && user && (
-            <span className="hidden xl:inline-flex items-center h-11 px-4 rounded-full nav-pill-glass text-xs text-[var(--pill-muted)] whitespace-nowrap truncate max-w-[150px]">
-              {user.name}
-            </span>
+          {showLiveUser && (
+            <div ref={userMenuRef} className="relative hidden md:block">
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((v) => !v)}
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
+                aria-label={`Account menu for ${user.name}`}
+                className="inline-flex items-center gap-1.5 h-11 px-3 lg:px-3.5 xl:px-4 rounded-full nav-pill-glass text-xs text-[var(--pill-fg)] hover:opacity-85 whitespace-nowrap cursor-pointer"
+              >
+                <span className="truncate max-w-[96px] lg:max-w-[128px] xl:max-w-[150px]">
+                  {user.name}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`text-[10px] opacity-65 transition-transform duration-200 ${
+                    userMenuOpen ? 'rotate-180' : ''
+                  }`}
+                >
+                  ▾
+                </span>
+              </button>
+
+              {userMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Account options"
+                  className="absolute right-0 mt-2 w-56 nav-pill-glass rounded-[16px] p-2 shadow-lg"
+                >
+                  <div className="px-3 py-2 border-b border-[var(--pill-border)]">
+                    <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
+                      {user.name}
+                    </p>
+                    {user.email && (
+                      <p className="mt-0.5 text-[11px] text-[var(--pill-muted)] truncate">
+                        {user.email}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleSignOutClick}
+                    className="mt-1.5 w-full min-h-[40px] px-3 rounded-[10px] text-left text-xs font-medium text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Sign out</span>
+                    <span aria-hidden="true" className="opacity-60">
+                      →
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           <button
@@ -196,9 +273,23 @@ export function Header({
           </div>
 
           <div className="mt-2.5 pt-2.5 border-t border-[var(--pill-border)] flex flex-col gap-2">
-            {!isLocalMode && user && (
-              <div className="px-4 py-1 text-xs text-[var(--pill-muted)] truncate">
-                Signed in as {user.name}
+            {showLiveUser && (
+              <div className="flex items-center justify-between gap-2 px-4 py-1">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--pill-fg)] truncate">
+                    {user.name}
+                  </p>
+                  {user.email && (
+                    <p className="text-[11px] text-[var(--pill-muted)] truncate">{user.email}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSignOutClick}
+                  className="min-h-[44px] px-3.5 rounded-full nav-pill-glass text-xs font-medium text-[var(--pill-fg)] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Sign out
+                </button>
               </div>
             )}
             <button

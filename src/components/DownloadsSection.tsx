@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import type { DashboardPreferences } from '../engine/dashboardPrefs';
 import {
   downloadAllBundle,
   downloadCleanedCsv,
@@ -13,6 +14,7 @@ interface DownloadsSectionProps {
   report: AnalysisReport;
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
+  dashboardPrefs?: DashboardPreferences;
 }
 
 type DownloadAction = 'csv' | 'html' | 'pdf' | 'zip' | 'powerbi';
@@ -21,6 +23,7 @@ export function DownloadsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '07',
+  dashboardPrefs,
 }: DownloadsSectionProps) {
   const [isZipping, setIsZipping] = useState(false);
   const [completedAction, setCompletedAction] = useState<DownloadAction | null>(null);
@@ -65,12 +68,15 @@ export function DownloadsSection({
   };
 
   const handleHtml = () => {
-    const filename = downloadHtmlReport(report);
-    showFeedback('html', 'Light-theme HTML report download started', filename);
+    const filename = downloadHtmlReport(report, dashboardPrefs);
+    const styleName = dashboardPrefs
+      ? `${dashboardPrefs.style.charAt(0).toUpperCase()}${dashboardPrefs.style.slice(1)} HTML report`
+      : 'HTML report';
+    showFeedback('html', `${styleName} download started`, filename);
   };
 
   const handlePrint = () => {
-    showFeedback('pdf', 'Print dialog opened', 'Choose "Save as PDF" to save a clean light copy.');
+    showFeedback('pdf', 'Print dialog opened', 'Choose "Save as PDF" to save this dashboard view.');
     window.print();
   };
 

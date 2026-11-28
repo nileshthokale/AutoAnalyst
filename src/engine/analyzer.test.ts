@@ -11,6 +11,7 @@ import {
   formatIndianNumber,
 } from './formatters';
 import { buildCleanedCsv, buildCleanedExcelBuffer, buildPrintableHtmlReport } from './exporter';
+import { DEFAULT_SECTION_VISIBILITY } from './dashboardPrefs';
 import { detectLocalMode } from './mode';
 
 test('Indian number and currency formatting works accurately', () => {
@@ -139,7 +140,7 @@ test('Banking sample detects Banking industry, ordered Credit Tier, and Indian l
   assert.ok(report.managerQuestions.some((q) => q.question.toLowerCase().includes('balance')));
 
   const html = buildPrintableHtmlReport(report);
-  assert.ok(html.includes('AutoAnalyst Executive Report'));
+  assert.ok(html.includes('AutoAnalyst Full Analyst Report'));
   const csv = buildCleanedCsv(report);
   assert.ok(csv.split('\n').length === report.rowCountClean + 1);
 });
@@ -408,13 +409,30 @@ test('Fix 7: Weather time-series uses non-sales wording and averages temperature
   }
 });
 
-test('Auto mode detection routes localhost to Local mode, public hosts strictly to Live mode, and ignores ?mode=local on non-localhost', () => {
+test('Auto mode detection routes localhost and private LAN IPs to Local mode, public hosts strictly to Live mode, and ignores ?mode=local on non-local hosts', () => {
   assert.equal(detectLocalMode('localhost', ''), true);
   assert.equal(detectLocalMode('127.0.0.1', ''), true);
   assert.equal(detectLocalMode('::1', ''), true);
   assert.equal(detectLocalMode('[::1]', ''), true);
 
-  // Public / non-localhost domains are ALWAYS Live mode, even if ?mode=local is appended
+  // Private home-network IPv4 ranges also open directly in Local mode
+  assert.equal(detectLocalMode('192.168.1.42', ''), true);
+  assert.equal(detectLocalMode('192.168.0.1', ''), true);
+  assert.equal(detectLocalMode('10.0.0.5', ''), true);
+  assert.equal(detectLocalMode('10.255.255.254', ''), true);
+  assert.equal(detectLocalMode('172.16.0.1', ''), true);
+  assert.equal(detectLocalMode('172.24.10.20', ''), true);
+  assert.equal(detectLocalMode('172.31.255.254', ''), true);
+
+  // Non-private / out-of-range / malformed IPs stay Live mode
+  assert.equal(detectLocalMode('172.15.0.1', ''), false);
+  assert.equal(detectLocalMode('172.32.0.1', ''), false);
+  assert.equal(detectLocalMode('192.169.1.1', ''), false);
+  assert.equal(detectLocalMode('8.8.8.8', ''), false);
+  assert.equal(detectLocalMode('192.168.1.999', ''), false);
+  assert.equal(detectLocalMode('10.0.0.1.example.com', ''), false);
+
+  // Public / non-local domains are ALWAYS Live mode, even if ?mode=local is appended
   assert.equal(detectLocalMode('autooanalyst.vercel.app', ''), false);
   assert.equal(detectLocalMode('autooanalyst.vercel.app', '?mode=local'), false);
   assert.equal(detectLocalMode('ais-dev-5yctpprorg5djs2gi5d357.asia-east1.run.app', ''), false);
@@ -422,9 +440,10 @@ test('Auto mode detection routes localhost to Local mode, public hosts strictly 
   assert.equal(detectLocalMode('autoanalyst.example.com', ''), false);
   assert.equal(detectLocalMode('autoanalyst.example.com', '?mode=local'), false);
 
-  // ?mode=live remains available on localhost only for developer testing
+  // ?mode=live remains available on local addresses only for developer testing
   assert.equal(detectLocalMode('localhost', '?mode=live'), false);
   assert.equal(detectLocalMode('127.0.0.1', '?mode=live'), false);
+  assert.equal(detectLocalMode('192.168.1.42', '?mode=live'), false);
   assert.equal(detectLocalMode('localhost', '?mode=local'), true);
 });
 
@@ -611,6 +630,45 @@ test('Pharmacy Fix 5: Large CSV over 15,000 rows is deterministically sampled wi
     'Expected visible sampling notice in cleaningLog'
   );
 });
+
+test('HTML report export follows selected Dashboard style and strictly omits hidden Customise sections', () => {
+  const report = runAutoAnalysis(buildEcommerceSample());
+
+  // Executive style: short executive report, max 3 insights, max 2 charts, keeps Data Health & basis
+  const execHtml = buildPrintableHtmlReport(report, {
+    style: 'executive',
+    sections: { ...DEFAULT_SECTION_VISIBILITY },
+  });
+  assert.ok(execHtml.includes('AutoAnalyst Executive Report'));
+  assert.ok(execHtml.includes('data-dashboard-style="executive"'));
+  assert.ok(execHtml.includes('Data Health Score'));
+  assert.ok(execHtml.includes('Top Insights'));
+  assert.ok(!execHtml.includes('Column Explorer'));
+  assert.ok(!execHtml.includes('Data Preview'));
+  const execInsightCards = (execHtml.match(/class="insight-card"/g) ?? []).length;
+  const execChartCards = (execHtml.match(/class="chart-card"/g) ?? []).length;
+  assert.ok(execInsightCards <= 3, `Executive should export <= 3 insights, got ${execInsightCards}`);
+  assert.ok(execChartCards <= 2, `Executive should export <= 2 charts, got ${execChartCards}`);
+
+  // Analyst style with Manager Questions & Correlations hidden: those sections vanish completely
+  const analystFilteredHtml = buildPrintableHtmlReport(report, {
+    style: 'analyst',
+    sections: {
+      ...DEFAULT_SECTION_VISIBILITY,
+      questions: false,
+      correlations: false,
+      dataPreview: false,
+    },
+  });
+  assert.ok(analystFilteredHtml.includes('AutoAnalyst Full Analyst Report'));
+  assert.ok(!analystFilteredHtml.includes('Manager Questions'));
+  assert.ok(!analystFilteredHtml.includes('Correlations'));
+  assert.ok(!analystFilteredHtml.includes('Data Preview'));
+  assert.ok(analystFilteredHtml.includes('Key Insights'));
+  assert.ok(analystFilteredHtml.includes('Column Explorer'));
+  assert.ok(analystFilteredHtml.includes('Data Health Score'));
+});
+
 
 
 

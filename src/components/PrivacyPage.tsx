@@ -202,9 +202,10 @@ export function PrivacyPage() {
               </div>
               <div className="lg:col-span-8">
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
-                  Only your sign-in details (name and email from Google sign-in or the details form)
-                  so the site can let you in — nothing else. We do not see, receive, or store the
-                  files you analyse or the results you generate.
+                  Only the basic sign-in details you enter in the form (name, email, and role) so
+                  the site can let you in and remember your login in your browser’s local storage —
+                  nothing else. Signing out clears those saved details right away. We do not see,
+                  receive, or store the files you analyse or the results you generate.
                 </p>
               </div>
             </ScrollReveal>

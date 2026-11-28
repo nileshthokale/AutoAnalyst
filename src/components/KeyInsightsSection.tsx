@@ -6,14 +6,20 @@ interface KeyInsightsSectionProps {
   report: AnalysisReport;
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
+  maxItems?: number;
+  title?: string;
+  subtitle?: string;
 }
 
 export function KeyInsightsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '02',
+  maxItems,
+  title = 'Key Insights',
+  subtitle = 'Patterns, gaps, and unusual spikes found automatically in your numbers — in plain words.',
 }: KeyInsightsSectionProps) {
-  const { insights } = report;
+  const insights = typeof maxItems === 'number' ? report.insights.slice(0, maxItems) : report.insights;
   const [openCalcIds, setOpenCalcIds] = useState<Record<string, boolean>>({});
 
   const toggleCalc = (id: string) => {
@@ -30,10 +36,10 @@ export function KeyInsightsSection({
         <ScrollReveal>
           <p className="meta-key mb-4">{sectionNumber} · Findings</p>
           <h2 id="heading-insights" className="type-section max-w-[48rem]">
-            Key Insights
+            {title}
           </h2>
           <p className="mt-4 sm:mt-5 type-body text-[var(--band-secondary)] max-w-[44rem]">
-            Patterns, gaps, and unusual spikes found automatically in your numbers — in plain words.
+            {subtitle}
           </p>
         </ScrollReveal>
 
@@ -43,7 +49,7 @@ export function KeyInsightsSection({
             — activity is evenly balanced across categories and dates.
           </ScrollReveal>
         ) : (
-          <div className="mt-8 sm:mt-12 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+          <div className={`mt-8 sm:mt-12 grid grid-cols-1 ${insights.length === 3 ? 'lg:grid-cols-3' : 'md:grid-cols-2'} gap-4 sm:gap-6`}>
             {insights.map((insight, idx) => {
               const isOpen = Boolean(openCalcIds[insight.id]);
 

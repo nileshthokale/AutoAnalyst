@@ -21,6 +21,9 @@ import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './e
 type AppStep = 'signin' | 'upload' | 'processing' | 'dashboard' | 'how-it-works' | 'privacy';
 
 const THEME_STORAGE_KEY = 'autoanalyst-theme';
+const LIVE_USER_STORAGE_KEY = 'autoanalyst-live-user';
+
+const VALID_ROLES = new Set<UserProfile['role']>(['Student', 'Data Analyst', 'Business']);
 
 function getInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
@@ -29,29 +32,94 @@ function getInitialTheme(): ThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function loadSavedLiveUser(): UserProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LIVE_USER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    if (
+      parsed &&
+      parsed.mode === 'live' &&
+      typeof parsed.name === 'string' &&
+      parsed.name.trim().length > 0 &&
+      typeof parsed.email === 'string' &&
+      parsed.email.trim().length > 0 &&
+      parsed.role &&
+      VALID_ROLES.has(parsed.role)
+    ) {
+      return {
+        mode: 'live',
+        name: parsed.name.trim(),
+        email: parsed.email.trim(),
+        role: parsed.role,
+      };
+    }
+    window.localStorage.removeItem(LIVE_USER_STORAGE_KEY);
+  } catch {
+    try {
+      window.localStorage.removeItem(LIVE_USER_STORAGE_KEY);
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  }
+  return null;
+}
+
+function saveLiveUser(profile: UserProfile): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LIVE_USER_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+function clearSavedLiveUser(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LIVE_USER_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function getGatedFeatureName(target: NavTarget, explicitLabel?: string): string {
+  if (explicitLabel) return explicitLabel;
+  if (target === 'dashboard') return 'Dashboard';
+  if (target === 'analyse') return 'Analyse';
+  if (target === 'samples') return 'Sample Data';
+  return 'this feature';
+}
+
 export default function App() {
-  // Mode decided by hostname: localhost / 127.0.0.1 / ::1 => Local mode; any public hostname => Live mode (sign-in mandatory)
-  const [isLocalMode] = useState<boolean>(() => detectLocalMode());
+  // Mode decided by hostname: local/private-LAN addresses => Local mode; any public hostname => Live mode (sign-in mandatory)
+  const [isLocalMode, setIsLocalMode] = useState<boolean>(() => detectLocalMode());
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
-  const [step, setStep] = useState<AppStep>(() => (detectLocalMode() ? 'upload' : 'signin'));
+  const [user, setUser] = useState<UserProfile | null>(() =>
+    detectLocalMode()
+      ? {
+          mode: 'local',
+          name: '',
+          email: '',
+          role: 'Data Analyst',
+        }
+      : loadSavedLiveUser()
+  );
+  const [step, setStep] = useState<AppStep>(() => {
+    if (detectLocalMode()) return 'upload';
+    return loadSavedLiveUser() ? 'upload' : 'signin';
+  });
   const [activeNav, setActiveNav] = useState<NavTarget>('home');
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [gatedToast, setGatedToast] = useState<string | null>(null);
+  const [signInHighlightKey, setSignInHighlightKey] = useState<number>(0);
   const [showPreloader, setShowPreloader] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
-  const [user, setUser] = useState<UserProfile | null>(() =>
-    detectLocalMode()
-      ? {
-          mode: 'local',
-          name: 'Local User',
-          email: '',
-          role: 'Data Analyst',
-        }
-      : null
-  );
   const [dataset, setDataset] = useState<ParsedDataset | null>(null);
   const [overrides, setOverrides] = useState<Record<string, ColumnType | 'SKIP'>>({});
   const [report, setReport] = useState<AnalysisReport | null>(null);
@@ -60,6 +128,7 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const processingTimerRef = useRef<number | null>(null);
   const themeTransitionTimerRef = useRef<number | null>(null);
+  const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
 
   const handlePreloaderComplete = useCallback(() => {
@@ -73,11 +142,33 @@ export default function App() {
     }
   };
 
+  const clearGatedToast = useCallback(() => {
+    if (gatedToastTimerRef.current !== null) {
+      window.clearTimeout(gatedToastTimerRef.current);
+      gatedToastTimerRef.current = null;
+    }
+    setGatedToast(null);
+  }, []);
+
+  const showGatedToast = useCallback((message: string) => {
+    if (gatedToastTimerRef.current !== null) {
+      window.clearTimeout(gatedToastTimerRef.current);
+    }
+    setGatedToast(message);
+    gatedToastTimerRef.current = window.setTimeout(() => {
+      setGatedToast(null);
+      gatedToastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
   useEffect(() => {
     return () => {
       clearProcessingTimer();
       if (themeTransitionTimerRef.current !== null) {
         window.clearTimeout(themeTransitionTimerRef.current);
+      }
+      if (gatedToastTimerRef.current !== null) {
+        window.clearTimeout(gatedToastTimerRef.current);
       }
     };
   }, []);
@@ -159,35 +250,81 @@ export default function App() {
     });
   };
 
-  const handleNavigate = (target: NavTarget) => {
+  const handleContinueWithoutSignIn = () => {
+    if (!isLocalHostname()) return;
     clearProcessingTimer();
-    setActiveNav(target);
+    clearGatedToast();
+    pendingScrollIdRef.current = null;
+    setIsLocalMode(true);
+    setUser({
+      mode: 'local',
+      name: '',
+      email: '',
+      role: 'Data Analyst',
+    });
+    setSignInNotice(null);
+    setUploadError(null);
+    setSignInHighlightKey(0);
+    setStep('upload');
+    setActiveNav('home');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleSignOut = () => {
+    clearProcessingTimer();
+    clearGatedToast();
+    clearSavedLiveUser();
+    pendingScrollIdRef.current = null;
+    setUser(null);
+    setDataset(null);
+    setOverrides({});
+    setReport(null);
+    setUploadError(null);
+    setSignInNotice(null);
+    setSignInHighlightKey(0);
+    setStep('signin');
+    setActiveNav('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (target: NavTarget, featureLabel?: string) => {
+    clearProcessingTimer();
 
     // Dedicated full How It Works and Privacy pages — accessible in both Local and Live modes (even before sign-in)
     if (target === 'how-it-works' || target === 'privacy') {
+      clearGatedToast();
       pendingScrollIdRef.current = null;
       setSignInNotice(null);
+      setActiveNav(target);
       setStep(target);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
-    // Live mode before sign-in: guide workspace links to Sign-in form
+    // Live mode before sign-in: Home is public; gated workspace links show clear notice, scroll to sign-in, and highlight it
     if (!isLocalMode && (!user || user.mode === 'local')) {
       const changingStep = step !== 'signin';
       setStep('signin');
+      setActiveNav('home');
       if (target === 'home') {
+        clearGatedToast();
         pendingScrollIdRef.current = null;
         setSignInNotice(null);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
-        setSignInNotice('Sign in below to open the workspace and analyse data.');
+        const label = getGatedFeatureName(target, featureLabel);
+        const message = `Please sign in to use ${label} — it is free and takes 10 seconds.`;
+        setSignInNotice(null);
+        showGatedToast(message);
+        setSignInHighlightKey((k) => k + 1);
         scrollToElement('section-signin', changingStep);
       }
       return;
     }
 
+    clearGatedToast();
     setSignInNotice(null);
+    setActiveNav(target);
 
     if (target === 'dashboard') {
       pendingScrollIdRef.current = null;
@@ -341,10 +478,41 @@ export default function App() {
           onToggleTheme={toggleTheme}
           activeNav={activeNav}
           onNavigate={handleNavigate}
+          onSignOut={handleSignOut}
           isLocalMode={isLocalMode}
           user={user}
           hasActiveReport={report !== null}
         />
+
+        {/* Gated-action notice banner near the top — appears on signed-out clicks to gated features and auto-dismisses */}
+        <AnimatePresence>
+          {gatedToast && (
+            <motion.div
+              key="gated-toast"
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.25, ease: EDITORIAL_EASE }}
+              className="no-print fixed top-[4.5rem] sm:top-[5rem] xl:top-[5.25rem] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[540px] px-1"
+            >
+              <div className="nav-pill-glass rounded-[16px] sm:rounded-full px-4 sm:px-5 py-3 shadow-lg border border-[var(--pill-border)] flex items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm font-medium text-[var(--pill-fg)] leading-snug">
+                  {gatedToast}
+                </p>
+                <button
+                  type="button"
+                  onClick={clearGatedToast}
+                  aria-label="Dismiss notice"
+                  className="shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-xs text-[var(--pill-muted)] hover:text-[var(--pill-fg)] hover:bg-[var(--pill-active-bg)] transition-colors cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="flex-1">
           <AnimatePresence mode="wait" onExitComplete={flushPendingScroll}>
@@ -359,11 +527,16 @@ export default function App() {
                 <SignInScreen
                   notice={signInNotice}
                   heroAnimateDelay={isFirstHomePreloader ? 0.92 : 0.08}
+                  highlightSignal={signInHighlightKey}
                   onOpenPrivacy={() => handleNavigate('privacy')}
+                  onContinueLocal={isLocalHostname() ? handleContinueWithoutSignIn : undefined}
                   onComplete={(profile) => {
+                    saveLiveUser(profile);
+                    clearGatedToast();
                     setUser(profile);
                     setSignInNotice(null);
                     setUploadError(null);
+                    setSignInHighlightKey(0);
                     setStep('upload');
                     setActiveNav('home');
                     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -389,7 +562,7 @@ export default function App() {
 
               {effectiveStep === 'how-it-works' && (
                 <HowItWorksPage
-                  onTrySampleData={() => handleNavigate('analyse')}
+                  onTrySampleData={() => handleNavigate('samples', 'Sample Data')}
                 />
               )}
 

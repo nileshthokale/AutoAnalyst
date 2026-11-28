@@ -13,6 +13,9 @@ interface InteractiveChartsSectionProps {
   report: AnalysisReport;
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
+  chartsOverride?: ChartSpec[];
+  title?: string;
+  subtitle?: string;
 }
 
 const CHART_TYPE_LABELS: Record<ChartSpec['kind'], string> = {
@@ -24,7 +27,17 @@ const CHART_TYPE_LABELS: Record<ChartSpec['kind'], string> = {
   bar: 'Category Breakdown',
 };
 
-function InteractiveChartCard({ chart, index }: { chart: ChartSpec; index: number }) {
+export function InteractiveChartCard({
+  chart,
+  index,
+  takeaway,
+  large = false,
+}: {
+  chart: ChartSpec;
+  index: number;
+  takeaway?: string;
+  large?: boolean;
+}) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const hoveredPoint: ChartDataPoint | null =
     hoveredIdx !== null && chart.data[hoveredIdx] ? chart.data[hoveredIdx] : null;
@@ -37,7 +50,7 @@ function InteractiveChartCard({ chart, index }: { chart: ChartSpec; index: numbe
     <ScrollReveal
       as="article"
       delay={(index % 2) * 0.08}
-      className="p-5 md:p-7 xl:p-10 rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] flex flex-col justify-between print-break-inside-avoid"
+      className={`${large ? 'p-6 md:p-9 xl:p-12' : 'p-5 md:p-7 xl:p-10'} rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] flex flex-col justify-between print-break-inside-avoid`}
     >
       <div>
         <div>
@@ -117,11 +130,18 @@ function InteractiveChartCard({ chart, index }: { chart: ChartSpec; index: numbe
         </div>
       </div>
 
-      <div className="mt-6 sm:mt-8 pt-4 border-t border-[var(--line-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--band-muted)]">
-        <span>{chart.basis}</span>
-        <span className="sm:whitespace-nowrap break-words">
-          {chart.xLabel} / {chart.yLabel}
-        </span>
+      <div className="mt-6 sm:mt-8 pt-4 border-t border-[var(--line-hairline)] space-y-2">
+        {takeaway && (
+          <p className="text-sm sm:text-base font-medium text-[var(--band-fg)] leading-snug">
+            {takeaway}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--band-muted)]">
+          <span>{chart.basis}</span>
+          <span className="sm:whitespace-nowrap break-words">
+            {chart.xLabel} / {chart.yLabel}
+          </span>
+        </div>
       </div>
     </ScrollReveal>
   );
@@ -647,8 +667,11 @@ export function InteractiveChartsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '04',
+  chartsOverride,
+  title = 'Automatic Charts',
+  subtitle = 'Each chart is chosen to match its column types — ordered scales stay in logical order, and large numbers use ₹ Lakh / Crore formatting.',
 }: InteractiveChartsSectionProps) {
-  const { charts } = report;
+  const charts = chartsOverride ?? report.charts;
 
   return (
     <section
@@ -660,11 +683,10 @@ export function InteractiveChartsSection({
         <ScrollReveal>
           <p className="meta-key mb-4">{sectionNumber} · Visuals</p>
           <h2 id="heading-charts" className="type-section max-w-[48rem]">
-            Automatic Charts
+            {title}
           </h2>
           <p className="mt-4 sm:mt-5 type-body text-[var(--band-secondary)] max-w-[44rem]">
-            Each chart is chosen to match its column types — ordered scales stay in logical order,
-            and large numbers use ₹ Lakh / Crore formatting.
+            {subtitle}
           </p>
         </ScrollReveal>
 
