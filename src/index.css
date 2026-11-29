@@ -828,9 +828,175 @@ html.theme-transition *::after {
   animation: accordionOpen 280ms var(--ease-editorial) both;
 }
 
+/* ==========================================================================
+   MOBILE NAVIGATION ANIMATION (phone widths <md only; compositor-only motion)
+   ========================================================================== */
+.hamburger-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.hamburger-bar {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 1.5px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hamburger-bar-top {
+  transform: translate3d(0, -4.5px, 0) rotate(0deg);
+}
+
+.hamburger-bar-mid {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.hamburger-bar-bot {
+  transform: translate3d(0, 4.5px, 0) rotate(0deg);
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-top {
+  transform: translate3d(0, 0, 0) rotate(45deg);
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-mid {
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-bot {
+  transform: translate3d(0, 0, 0) rotate(-45deg);
+}
+
+@keyframes mobileBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mobileBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mobilePanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mobilePanelOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale(0.985);
+  }
+}
+
+@keyframes mobileLinkIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mobile-nav-backdrop {
+  background-color: rgba(17, 17, 20, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  will-change: opacity;
+}
+
+.dark .mobile-nav-backdrop {
+  background-color: rgba(5, 5, 8, 0.56);
+}
+
+.mobile-nav-backdrop[data-state="open"] {
+  animation: mobileBackdropIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mobile-nav-backdrop[data-state="closing"] {
+  animation: mobileBackdropOut 240ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.mobile-nav-panel {
+  background-color: rgba(252, 252, 254, 0.92);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.dark .mobile-nav-panel {
+  background-color: rgba(20, 20, 26, 0.92);
+}
+
+.mobile-nav-panel[data-state="open"] {
+  animation: mobilePanelIn 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mobile-nav-panel[data-state="closing"] {
+  animation: mobilePanelOut 240ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.mobile-nav-panel[data-state="open"] .mobile-nav-item {
+  animation: mobileLinkIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-0 { animation-delay: 65ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-1 { animation-delay: 130ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-2 { animation-delay: 195ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-3 { animation-delay: 260ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-4 { animation-delay: 325ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-5 { animation-delay: 390ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-6 { animation-delay: 455ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-7 { animation-delay: 520ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-8 { animation-delay: 585ms; }
+
 @media (prefers-reduced-motion: reduce) {
   .aurora-hero::before,
   .aurora-hero::after {
+    animation: none !important;
+  }
+
+  .mobile-nav-backdrop,
+  .mobile-nav-panel,
+  .mobile-nav-panel[data-state="open"] .mobile-nav-item {
     animation: none !important;
   }
 

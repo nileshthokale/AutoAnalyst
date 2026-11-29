@@ -375,6 +375,16 @@ export function ColumnExplorerSection({
                   </button>
                 )}
 
+                {hasMoreRows && report.cleanedRows.length > 500 && visibleRowCount < 500 && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleRowCount(Math.min(500, report.cleanedRows.length))}
+                    className="w-full sm:w-auto h-11 xl:h-10 px-5 rounded-full btn-invert-subtle text-sm xl:text-xs cursor-pointer"
+                  >
+                    Show first 500 rows
+                  </button>
+                )}
+
                 {visibleRowCount > 12 && (
                   <button
                     type="button"
