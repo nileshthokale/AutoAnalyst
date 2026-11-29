@@ -7,6 +7,7 @@ import {
 import type { DashboardPreferences, DashboardStyle } from './dashboardPrefs';
 import { computeNiceTicks, formatAxisCompact, formatIndianNumber, formatMeasure } from './formatters';
 import type { AnalysisReport, ChartSpec } from './types';
+import { formatMobileSamplingNotice } from './uploadLimits';
 
 function escapeCsvCell(val: unknown): string {
   if (val === null || val === undefined) return '';
@@ -19,9 +20,17 @@ function escapeCsvCell(val: unknown): string {
 
 export function buildCleanedCsv(report: AnalysisReport): string {
   const headers = report.columns.map((c) => c.name);
-  const lines = [headers.map(escapeCsvCell).join(',')];
-  for (const row of report.cleanedRows) {
-    lines.push(headers.map((h) => escapeCsvCell(row[h])).join(','));
+  const colCount = headers.length;
+  const rows = report.cleanedRows;
+  const lines = new Array<string>(rows.length + 1);
+  lines[0] = headers.map(escapeCsvCell).join(',');
+  const cells = new Array<string>(colCount);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    for (let c = 0; c < colCount; c++) {
+      cells[c] = escapeCsvCell(row[headers[c]]);
+    }
+    lines[i + 1] = cells.join(',');
   }
   return lines.join('\n');
 }
@@ -335,9 +344,11 @@ export function buildPrintableHtmlReport(
       </div>`);
   }
 
-  if (report.samplingInfo) {
+  if (report.detailSampling) {
     blocks.push(
-      `<div class="sample-note">Large file — analysed a sample of ${formatIndianNumber(report.samplingInfo.sampledRows)} of ${formatIndianNumber(report.samplingInfo.totalRows)} rows (evenly sampled across full file).</div>`
+      `<div class="sample-note">${escapeHtml(
+        formatMobileSamplingNotice(report.detailSampling.totalRows, report.detailSampling.sampledRows)
+      )} Exported detail rows contain this representative sample.</div>`
     );
   }
 
@@ -347,7 +358,14 @@ export function buildPrintableHtmlReport(
         <div class="kpi-card">
           <div class="kicker">${escapeHtml(report.primaryMetric ? report.primaryMetric.label : 'Primary Measure')}</div>
           <div class="kpi-val">${escapeHtml(report.primaryMetric ? report.primaryMetric.formattedValue : '—')}</div>
-          <div class="meta">${escapeHtml(report.primaryMetric ? report.primaryMetric.sublabel : 'No numeric total column parsed')}</div>
+          <div class="meta">${escapeHtml(
+            report.primaryMetric
+              ? report.primaryMetric.formattedExactValue &&
+                report.primaryMetric.formattedExactValue !== report.primaryMetric.formattedValue
+                ? `Exact ${report.primaryMetric.formattedExactValue} · ${report.primaryMetric.sublabel}`
+                : report.primaryMetric.sublabel
+              : 'No numeric total column parsed'
+          )}</div>
         </div>
         <div class="kpi-card">
           <div class="kicker">Data Health Score</div>
@@ -549,7 +567,10 @@ export function buildPrintableHtmlReport(
             .join('')}</tr>`
       )
       .join('');
-    return `<section class="slide-block"><h2>${nextSectionTitle('Data Preview')}</h2><div class="meta" style="margin-bottom:10px;">Showing first ${previewRows.length} of ${formatIndianNumber(report.rowCountClean)} clean rows (${previewCols.length} of ${report.columns.length} columns)</div><table class="data-table"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table></section>`;
+    const previewMeta = report.detailSampling
+      ? `Showing first ${previewRows.length} of ${formatIndianNumber(report.cleanedRows.length)} sampled mobile rows (from ${formatIndianNumber(report.rowCountClean)} total rows · ${previewCols.length} of ${report.columns.length} columns)`
+      : `Showing first ${previewRows.length} of ${formatIndianNumber(report.rowCountClean)} clean rows (${previewCols.length} of ${report.columns.length} columns)`;
+    return `<section class="slide-block"><h2>${nextSectionTitle('Data Preview')}</h2><div class="meta" style="margin-bottom:10px;">${previewMeta}</div><table class="data-table"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table></section>`;
   };
 
   if (isVisual) {

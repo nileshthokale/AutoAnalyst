@@ -15,6 +15,7 @@ import type {
 import { formatIndianNumber } from '../engine/formatters';
 import { formatHistoryDate } from '../engine/historyStore';
 import type { AnalysisReport, ColumnType } from '../engine/types';
+import { formatMobileSamplingNotice } from '../engine/uploadLimits';
 import { AnimatedNumber } from './AnimatedNumber';
 import { ColumnExplorerSection } from './ColumnExplorerSection';
 import {
@@ -125,8 +126,8 @@ export function ReportView({
     { key: 'File', value: `${report.fileName} (${report.fileFormat})` },
     {
       key: 'Rows',
-      value: report.samplingInfo
-        ? `${formatIndianNumber(report.rowCountClean)} clean (sampled from ${formatIndianNumber(report.samplingInfo.totalRows)})`
+      value: report.detailSampling
+        ? `${formatIndianNumber(report.rowCountClean)} total (${formatIndianNumber(report.detailSampling.sampledRows)} sampled on mobile for detail)`
         : report.rowCountRaw !== report.rowCountClean
           ? `${formatIndianNumber(report.rowCountClean)} clean (from ${formatIndianNumber(report.rowCountRaw)} raw)`
           : `${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}`,
@@ -289,19 +290,21 @@ export function ReportView({
             </div>
           </HeroBlock>
 
-          {/* Sampling notice when a large file was evenly sampled */}
-          {report.samplingInfo && (
+          {/* Two-layer notice — shown ONLY on mobile when >30,000 rows use a spread sample for detail */}
+          {report.detailSampling && (
             <div
               role="status"
+              data-testid="mobile-sampling-notice"
               className="mt-6 rounded-[16px] aurora-panel border border-[var(--line-hairline)] px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2"
             >
               <p className="text-sm sm:text-base tabular-nums text-[#111114] dark:text-[#F7F3EA]">
-                Large file — analysed a sample of{' '}
-                {formatIndianNumber(report.samplingInfo.sampledRows)} of{' '}
-                {formatIndianNumber(report.samplingInfo.totalRows)} rows.
+                {formatMobileSamplingNotice(
+                  report.detailSampling.totalRows,
+                  report.detailSampling.sampledRows
+                )}
               </p>
               <span className="meta-key text-[#111114]/70 dark:text-[#F7F3EA]/70 shrink-0">
-                Evenly sampled across full file
+                Full-file headline totals
               </span>
             </div>
           )}
@@ -358,17 +361,34 @@ export function ReportView({
 
                   {/* Huge KPI Numbers First */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                    <div className="rounded-[20px] aurora-panel border border-[var(--line-hairline)] p-5 md:p-6 xl:p-8 flex flex-col justify-between min-w-0">
+                    <div
+                      data-testid="primary-metric-card"
+                      className="rounded-[20px] aurora-panel border border-[var(--line-hairline)] p-5 md:p-6 xl:p-8 flex flex-col justify-between min-w-0"
+                    >
                       <div className="meta-key text-[#111114]/70 dark:text-[#F7F3EA]/70">
                         {report.primaryMetric ? report.primaryMetric.label : 'Primary Measure'}
                       </div>
-                      <div className="mt-3 sm:mt-4 text-2xl md:text-3xl lg:text-4xl xl:text-5xl font-light tracking-[-0.03em] text-[#111114] dark:text-[#F7F3EA] leading-tight sm:leading-none tabular-nums break-words">
+                      <div
+                        title={report.primaryMetric?.formattedExactValue}
+                        className="mt-3 sm:mt-4 text-2xl md:text-3xl lg:text-4xl xl:text-5xl font-light tracking-[-0.03em] text-[#111114] dark:text-[#F7F3EA] leading-tight sm:leading-none tabular-nums break-words"
+                      >
                         {report.primaryMetric ? report.primaryMetric.formattedValue : '—'}
                       </div>
-                      <div className="mt-3 sm:mt-4 text-xs text-[#111114]/75 dark:text-[#F7F3EA]/75">
-                        {report.primaryMetric
-                          ? report.primaryMetric.sublabel
-                          : 'No numeric total column parsed'}
+                      <div className="mt-3 sm:mt-4 text-xs text-[#111114]/75 dark:text-[#F7F3EA]/75 tabular-nums">
+                        {report.primaryMetric ? (
+                          <>
+                            {report.primaryMetric.formattedExactValue &&
+                              report.primaryMetric.formattedExactValue !==
+                                report.primaryMetric.formattedValue && (
+                                <span className="block font-medium text-[#111114] dark:text-[#F7F3EA] mb-0.5">
+                                  Exact {report.primaryMetric.formattedExactValue}
+                                </span>
+                              )}
+                            <span>{report.primaryMetric.sublabel}</span>
+                          </>
+                        ) : (
+                          'No numeric total column parsed'
+                        )}
                       </div>
                     </div>
 
@@ -576,8 +596,8 @@ export function ReportView({
                         />
                       </div>
                       <div className="mt-3 sm:mt-4 text-xs text-[var(--band-secondary)] tabular-nums">
-                        {report.samplingInfo
-                          ? `Sampled from ${formatIndianNumber(report.samplingInfo.totalRows)} total rows`
+                        {report.detailSampling
+                          ? `Totals from all ${formatIndianNumber(report.detailSampling.totalRows)} rows`
                           : report.rowCountRaw !== report.rowCountClean
                             ? `From ${formatIndianNumber(report.rowCountRaw)} raw rows`
                             : `All ${formatIndianNumber(report.rowCountClean)} ${report.entityNoun} clean`}
@@ -605,17 +625,34 @@ export function ReportView({
                       </div>
                     </div>
 
-                    <div className="rounded-[16px] aurora-panel border border-[var(--line-hairline)] p-4 md:p-5 xl:p-7 flex flex-col justify-between min-w-0">
+                    <div
+                      data-testid="primary-metric-card"
+                      className="rounded-[16px] aurora-panel border border-[var(--line-hairline)] p-4 md:p-5 xl:p-7 flex flex-col justify-between min-w-0"
+                    >
                       <div className="meta-key text-[#111114]/65 dark:text-[#F7F3EA]/70">
                         {report.primaryMetric ? report.primaryMetric.label : 'Primary Measure'}
                       </div>
-                      <div className="mt-3 sm:mt-4 text-xl md:text-2xl lg:text-3xl xl:text-4xl font-light tracking-[-0.03em] text-[#111114] dark:text-[#F7F3EA] leading-tight sm:leading-none tabular-nums break-words">
+                      <div
+                        title={report.primaryMetric?.formattedExactValue}
+                        className="mt-3 sm:mt-4 text-xl md:text-2xl lg:text-3xl xl:text-4xl font-light tracking-[-0.03em] text-[#111114] dark:text-[#F7F3EA] leading-tight sm:leading-none tabular-nums break-words"
+                      >
                         {report.primaryMetric ? report.primaryMetric.formattedValue : '—'}
                       </div>
-                      <div className="mt-3 sm:mt-4 text-xs text-[#111114]/70 dark:text-[#F7F3EA]/75">
-                        {report.primaryMetric
-                          ? report.primaryMetric.sublabel
-                          : 'No numeric total column parsed'}
+                      <div className="mt-3 sm:mt-4 text-xs text-[#111114]/70 dark:text-[#F7F3EA]/75 tabular-nums">
+                        {report.primaryMetric ? (
+                          <>
+                            {report.primaryMetric.formattedExactValue &&
+                              report.primaryMetric.formattedExactValue !==
+                                report.primaryMetric.formattedValue && (
+                                <span className="block font-medium text-[#111114] dark:text-[#F7F3EA] mb-0.5">
+                                  Exact {report.primaryMetric.formattedExactValue}
+                                </span>
+                              )}
+                            <span>{report.primaryMetric.sublabel}</span>
+                          </>
+                        ) : (
+                          'No numeric total column parsed'
+                        )}
                       </div>
                     </div>
                   </div>

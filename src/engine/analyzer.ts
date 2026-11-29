@@ -1,4 +1,10 @@
-import { cleanDataset, parseDateText } from './cleaner';
+import {
+  cleanDataset,
+  extractFastIsoDate,
+  parseDateText,
+  StreamingCleaner,
+} from './cleaner';
+import type { CleaningResult } from './cleaner';
 import { classifyColumns, getRowNumber } from './classifier';
 import {
   computeNiceStep,
@@ -9,7 +15,19 @@ import {
   formatPercent,
   formatShortDate,
 } from './formatters';
+import {
+  parseUploadedFile,
+  sniffCsvFile,
+  streamCsvFileChunks,
+} from './parsers';
+import {
+  detectMobileDevice,
+  FriendlyFileError,
+  isMemoryError,
+  MEMORY_SAFETY_ERROR_MESSAGE,
+} from './uploadLimits';
 import type {
+  AnalysisProgress,
   AnalysisReport,
   AnomalyAlert,
   ChartDataPoint,
@@ -18,6 +36,7 @@ import type {
   ColumnProfile,
   ColumnType,
   CorrelationPair,
+  DetailSamplingInfo,
   HealthIssue,
   HealthScore,
   IndustryType,
@@ -326,6 +345,67 @@ function pickPrimaryDate(columns: ColumnProfile[]): ColumnProfile | null {
   return explicit ?? candidates[0];
 }
 
+function fastIsoDate(raw: unknown): string | null {
+  return extractFastIsoDate(raw) ?? parseDateText(raw, true)?.isoDate ?? null;
+}
+
+function pearsonFromRows(
+  rows: CleanedRow[],
+  colA: string,
+  colB: string
+): { r: number | null; n: number } {
+  let n = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const vx = getRowNumber(r, colA);
+    if (vx === null) continue;
+    const vy = getRowNumber(r, colB);
+    if (vy === null) continue;
+    n++;
+    sumX += vx;
+    sumY += vy;
+  }
+  if (n < 10) return { r: null, n };
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let num = 0;
+  let denX = 0;
+  let denY = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const vx = getRowNumber(r, colA);
+    if (vx === null) continue;
+    const vy = getRowNumber(r, colB);
+    if (vy === null) continue;
+    const dx = vx - meanX;
+    const dy = vy - meanY;
+    num += dx * dy;
+    denX += dx * dx;
+    denY += dy * dy;
+  }
+  const den = Math.sqrt(denX * denY);
+  if (den === 0) return { r: null, n };
+  return { r: num / den, n };
+}
+
+function extractSortedNumbers(rows: CleanedRow[], colName: string): number[] {
+  let count = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (getRowNumber(rows[i], colName) !== null) count++;
+  }
+  if (count === 0) return [];
+  const arr = new Float64Array(count);
+  let w = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const v = getRowNumber(rows[i], colName);
+    if (v !== null) arr[w++] = v;
+  }
+  arr.sort();
+  return Array.from(arr);
+}
+
 function pearsonR(xs: number[], ys: number[]): number | null {
   const n = xs.length;
   if (n < 10) return null;
@@ -487,12 +567,11 @@ function computePeriodComparison(
     { sum: number; count: number; minDay: number; maxDay: number; distinctDays: Set<string> }
   >();
   for (const row of rows) {
-    const rawDate = row[dateCol.name];
-    const parsed = parseDateText(rawDate, true);
+    const isoDate = fastIsoDate(row[dateCol.name]);
     const val = getRowNumber(row, measureCol.name);
-    if (!parsed || val === null) continue;
-    const ym = parsed.isoDate.slice(0, 7);
-    const day = Number(parsed.isoDate.slice(8, 10)) || 1;
+    if (!isoDate || val === null) continue;
+    const ym = isoDate.slice(0, 7);
+    const day = Number(isoDate.slice(8, 10)) || 1;
     const bucket = monthlyTotals.get(ym) ?? {
       sum: 0,
       count: 0,
@@ -504,7 +583,7 @@ function computePeriodComparison(
     bucket.count += 1;
     if (day < bucket.minDay) bucket.minDay = day;
     if (day > bucket.maxDay) bucket.maxDay = day;
-    bucket.distinctDays.add(parsed.isoDate);
+    bucket.distinctDays.add(isoDate);
     monthlyTotals.set(ym, bucket);
   }
 
@@ -1156,8 +1235,9 @@ function buildKeyInsights(
   for (const cat of catCols) {
     if (!cat.topValues || cat.topValues.length === 0) continue;
     const top = cat.topValues[0];
-    // Always divide by ALL records (never silently exclude blank rows from the denominator)
-    const shareOfAll = (top.count / Math.max(1, rows.length)) * 100;
+    // Always divide by ALL full-file records matching cat.topValues (never divide Layer 1 counts by mobile sample rows.length)
+    const fullDenom = Math.max(1, cat.validCount + cat.missingCount || rows.length);
+    const shareOfAll = (top.count / fullDenom) * 100;
     if (shareOfAll > 40) {
       const blankNote =
         cat.missingCount > 0
@@ -1168,10 +1248,10 @@ function buildKeyInsights(
         kind: 'dominance',
         categoryLabel: 'Market Concentration',
         headline: `${top.value} accounts for ${formatPercent(shareOfAll)} of all ${entityNoun}`,
-        explanation: `More than two-fifths of all ${entityNoun} in ${cat.label} belong to ${top.value} (${formatIndianNumber(top.count)} out of ${formatIndianNumber(rows.length)}).${blankNote} Relying heavily on one segment is both a strength and a concentration risk.`,
+        explanation: `More than two-fifths of all ${entityNoun} in ${cat.label} belong to ${top.value} (${formatIndianNumber(top.count)} out of ${formatIndianNumber(fullDenom)}).${blankNote} Relying heavily on one segment is both a strength and a concentration risk.`,
         impactTone: 'neutral',
         basis: basisLine,
-        calculation: `Count of "${top.value}" (${formatIndianNumber(top.count)}) divided by all ${formatIndianNumber(rows.length)} ${entityNoun}${cat.missingCount > 0 ? ` (${formatIndianNumber(cat.missingCount)} blank values included in total denominator)` : ''}.`,
+        calculation: `Count of "${top.value}" (${formatIndianNumber(top.count)}) divided by all ${formatIndianNumber(fullDenom)} ${entityNoun}${cat.missingCount > 0 ? ` (${formatIndianNumber(cat.missingCount)} blank values included in total denominator)` : ''}.`,
       });
       if (insights.filter((i) => i.kind === 'dominance').length >= 2) break;
     }
@@ -1260,17 +1340,7 @@ function buildKeyInsights(
     for (let j = i + 1; j < numericCandidates.length; j++) {
       const a = numericCandidates[i];
       const b = numericCandidates[j];
-      const xs: number[] = [];
-      const ys: number[] = [];
-      for (const row of rows) {
-        const vx = getRowNumber(row, a.name);
-        const vy = getRowNumber(row, b.name);
-        if (vx !== null && vy !== null) {
-          xs.push(vx);
-          ys.push(vy);
-        }
-      }
-      const r = pearsonR(xs, ys);
+      const { r, n } = pearsonFromRows(rows, a.name, b.name);
       if (r !== null && Math.abs(r) > 0.6) {
         // Prioritize actionable outcome pairs (ratings, satisfaction, price, balance, loan) over physical distance/time pairs
         const involvesOutcome =
@@ -1278,7 +1348,7 @@ function buildKeyInsights(
           /(?:rating|satisfaction|price|value|balance|loan|interest|discount)/i.test(b.name);
         const score = Math.abs(r) + (involvesOutcome ? 0.35 : 0);
         if (!bestRel || score > bestRel.score) {
-          bestRel = { a, b, r, n: xs.length, score };
+          bestRel = { a, b, r, n, score };
         }
       }
     }
@@ -1306,13 +1376,13 @@ function buildKeyInsights(
     const useAvg = isAverageOnlyMeasure(primaryMeasure);
     const dailyMap = new Map<string, { sum: number; count: number }>();
     for (const row of rows) {
-      const parsed = parseDateText(row[dateCol.name], true);
+      const isoDate = fastIsoDate(row[dateCol.name]);
       const val = getRowNumber(row, primaryMeasure.name);
-      if (!parsed || val === null) continue;
-      const cur = dailyMap.get(parsed.isoDate) ?? { sum: 0, count: 0 };
+      if (!isoDate || val === null) continue;
+      const cur = dailyMap.get(isoDate) ?? { sum: 0, count: 0 };
       cur.sum += val;
       cur.count += 1;
-      dailyMap.set(parsed.isoDate, cur);
+      dailyMap.set(isoDate, cur);
     }
 
     const days = Array.from(dailyMap.entries()).map(([date, d]) => ({
@@ -1387,7 +1457,8 @@ function buildCharts(
   primaryMeasure: ColumnProfile | null,
   dateCol: ColumnProfile | null,
   basisLine: string,
-  entityNoun: string
+  entityNoun: string,
+  detailSampling?: DetailSamplingInfo
 ): ChartSpec[] {
   const charts: ChartSpec[] = [];
   const activeCols = columns.filter((c) => !c.skipped);
@@ -1398,10 +1469,10 @@ function buildCharts(
   if (dateCol && primaryMeasure) {
     const monthly = new Map<string, { sum: number; count: number }>();
     for (const r of rows) {
-      const p = parseDateText(r[dateCol.name], true);
+      const isoDate = fastIsoDate(r[dateCol.name]);
       const val = getRowNumber(r, primaryMeasure.name);
-      if (!p || val === null) continue;
-      const ym = p.isoDate.slice(0, 7);
+      if (!isoDate || val === null) continue;
+      const ym = isoDate.slice(0, 7);
       const cur = monthly.get(ym) ?? { sum: 0, count: 0 };
       cur.sum += val;
       cur.count += 1;
@@ -1572,16 +1643,7 @@ function buildCharts(
       for (let j = i + 1; j < n; j++) {
         const a = numericColsPrioritized[i];
         const b = numericColsPrioritized[j];
-        const xs: number[] = [];
-        const ys: number[] = [];
-        for (const r of rows) {
-          const vx = getRowNumber(r, a.name);
-          const vy = getRowNumber(r, b.name);
-          if (vx === null || vy === null) continue;
-          xs.push(vx);
-          ys.push(vy);
-        }
-        const rawR = pearsonR(xs, ys);
+        const { r: rawR } = pearsonFromRows(rows, a.name, b.name);
         const rRounded = rawR !== null && Number.isFinite(rawR) ? Math.round(rawR * 100) / 100 : 0;
         matrix[i][j] = rRounded;
         matrix[j][i] = rRounded;
@@ -1635,7 +1697,9 @@ function buildCharts(
         matrix,
         strongestPair,
       },
-      basis: `Calculated across ${formatIndianNumber(rows.length)} clean ${entityNoun}`,
+      basis: detailSampling
+        ? basisLine
+        : `Calculated across ${formatIndianNumber(rows.length)} clean ${entityNoun}`,
     });
   } else {
     // Scatter Plot for strongest pair when only 2 numeric columns exist
@@ -1645,55 +1709,45 @@ function buildCharts(
         c.stdDev !== undefined &&
         c.stdDev > 0
     );
-    let bestPair: { a: ColumnProfile; b: ColumnProfile; r: number; pts: ChartDataPoint[] } | null = null;
+    let bestPair: { a: ColumnProfile; b: ColumnProfile; r: number; totalPairs: number } | null = null;
 
     for (let i = 0; i < scatterCols.length; i++) {
       for (let j = i + 1; j < scatterCols.length; j++) {
         const a = scatterCols[i];
         const b = scatterCols[j];
         if (a.type === 'Ordinal' && b.type === 'Ordinal') continue;
-        const xs: number[] = [];
-        const ys: number[] = [];
-        const pts: ChartDataPoint[] = [];
-
-        for (const r of rows) {
-          const vx = getRowNumber(r, a.name);
-          const vy = getRowNumber(r, b.name);
-          if (vx === null || vy === null) continue;
-          xs.push(vx);
-          ys.push(vy);
-          pts.push({
-            label: `${a.label}: ${formatMeasure(vx, { isCurrency: a.isCurrency })}`,
-            value: vy,
-            x: vx,
-            y: vy,
-            meta: `${b.label}: ${formatMeasure(vy, { isCurrency: b.isCurrency })}`,
-          });
-        }
-        const rVal = pearsonR(xs, ys);
+        const { r: rVal, n: totalPairs } = pearsonFromRows(rows, a.name, b.name);
         if (rVal !== null && (!bestPair || Math.abs(rVal) > Math.abs(bestPair.r))) {
           const swap = a.type === 'Ordinal' && b.type === 'Continuous';
           bestPair = swap
-            ? {
-                a: b,
-                b: a,
-                r: rVal,
-                pts: pts.map((p) => ({
-                  label: `${b.label}: ${formatMeasure(p.y!, { isCurrency: b.isCurrency })}`,
-                  value: p.x!,
-                  x: p.y!,
-                  y: p.x!,
-                  meta: `${a.label}: ${formatMeasure(p.x!, { isCurrency: a.isCurrency })}`,
-                })),
-              }
-            : { a, b, r: rVal, pts };
+            ? { a: b, b: a, r: rVal, totalPairs }
+            : { a, b, r: rVal, totalPairs };
         }
       }
     }
 
-    if (bestPair && bestPair.pts.length >= 10) {
-      const step = Math.max(1, Math.floor(bestPair.pts.length / 140));
-      const sampled = bestPair.pts.filter((_, idx) => idx % step === 0);
+    if (bestPair && bestPair.totalPairs >= 10) {
+      // Visual dot cap (<=140 plotted dots); correlation r is always computed from ALL paired rows
+      const step = Math.max(1, Math.floor(bestPair.totalPairs / 140));
+      const plotted: ChartDataPoint[] = [];
+      let pairIdx = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const vx = getRowNumber(rows[i], bestPair.a.name);
+        if (vx === null) continue;
+        const vy = getRowNumber(rows[i], bestPair.b.name);
+        if (vy === null) continue;
+        if (pairIdx % step === 0 && plotted.length < 160) {
+          plotted.push({
+            label: `${bestPair.a.label}: ${formatMeasure(vx, { isCurrency: bestPair.a.isCurrency })}`,
+            value: vy,
+            x: vx,
+            y: vy,
+            meta: `${bestPair.b.label}: ${formatMeasure(vy, { isCurrency: bestPair.b.isCurrency })}`,
+          });
+        }
+        pairIdx++;
+      }
+
       const directionNote =
         bestPair.r > 0.35
           ? `Higher ${bestPair.a.label.toLowerCase()} tends to come with higher ${bestPair.b.label.toLowerCase()}`
@@ -1710,9 +1764,11 @@ function buildCharts(
         yLabel: bestPair.b.label,
         isCurrencyX: bestPair.a.isCurrency,
         isCurrencyY: bestPair.b.isCurrency,
-        data: sampled,
+        data: plotted,
         trendSlope: bestPair.r,
-        basis: `Showing ${formatIndianNumber(sampled.length)} paired data points`,
+        basis: detailSampling
+          ? basisLine
+          : `Calculated across ${formatIndianNumber(bestPair.totalPairs)} paired ${entityNoun}`,
       });
     }
   }
@@ -1854,10 +1910,7 @@ function buildCharts(
   let boxPlotEmitted = false;
 
   if (primaryMeasure && primaryMeasure.type === 'Continuous') {
-    const rawVals = rows
-      .map((r) => getRowNumber(r, primaryMeasure.name))
-      .filter((v): v is number => v !== null)
-      .sort((a, b) => a - b);
+    const rawVals = extractSortedNumbers(rows, primaryMeasure.name);
 
     if (rawVals.length >= 10) {
       const q1 = quantile(rawVals, 0.25);
@@ -1885,10 +1938,7 @@ function buildCharts(
   if (boxPlotEmitted && !histogramEmitted && secondaryContCols.length > 0) {
     // Pick the cleanest (lowest outlier count) secondary continuous column for a readable histogram
     const cleanHistCol = [...secondaryContCols].sort((a, b) => a.outlierCount - b.outlierCount)[0];
-    const secVals = rows
-      .map((r) => getRowNumber(r, cleanHistCol.name))
-      .filter((v): v is number => v !== null)
-      .sort((a, b) => a - b);
+    const secVals = extractSortedNumbers(rows, cleanHistCol.name);
     if (secVals.length >= 10) {
       charts.push(createHistogramChart(cleanHistCol, secVals));
       histogramEmitted = true;
@@ -1899,10 +1949,7 @@ function buildCharts(
       .filter((c) => c.outlierCount >= 3 || (c.median && c.mean && c.mean > c.median * 1.3))
       .sort((a, b) => b.outlierCount - a.outlierCount)[0];
     if (skewedCol) {
-      const secVals = rows
-        .map((r) => getRowNumber(r, skewedCol.name))
-        .filter((v): v is number => v !== null)
-        .sort((a, b) => a - b);
+      const secVals = extractSortedNumbers(rows, skewedCol.name);
       if (secVals.length >= 10) {
         charts.push(createBoxPlotChart(skewedCol, secVals));
         boxPlotEmitted = true;
@@ -1930,25 +1977,44 @@ function buildCharts(
       )
     ) ?? unusedDonutCols[0];
 
-  if (donutCandidate && donutCandidate.topValues) {
-    const slices = donutCandidate.topValues.slice(0, 6);
+  if (donutCandidate) {
+    // Compute Layer 2 detail slice counts directly from `rows` (full file on desktop; spread sample on mobile >30k)
+    const donutCounts = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      const raw = rows[i][donutCandidate.name];
+      if (raw === null || raw === undefined) continue;
+      const s = typeof raw === 'string' ? raw.trim() : String(raw).trim();
+      if (!s) continue;
+      donutCounts.set(s, (donutCounts.get(s) ?? 0) + 1);
+    }
+    const detailDenom = Math.max(1, rows.length);
+    const slices = Array.from(donutCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([value, count]) => ({
+        value,
+        count,
+        pct: (count / detailDenom) * 100,
+      }));
     const totalSliceCount = slices.reduce((s, t) => s + t.count, 0);
-    charts.push({
-      id: `chart-donut-${donutCandidate.name}`,
-      kind: 'donut',
-      title: `${donutCandidate.label} Share`,
-      subtitle: `Share of ${formatIndianNumber(totalSliceCount)} ${entityNoun} across ${slices.length} ${donutCandidate.label.toLowerCase()} groups`,
-      xLabel: donutCandidate.label,
-      yLabel: `Count of ${entityNoun}`,
-      data: slices.map((t) => ({
-        label: t.value,
-        value: t.count,
-        meta: `${formatPercent(t.pct)} share`,
-      })),
-      donutTotal: totalSliceCount,
-      entityNoun,
-      basis: basisLine,
-    });
+    if (slices.length >= 2 && totalSliceCount > 0) {
+      charts.push({
+        id: `chart-donut-${donutCandidate.name}`,
+        kind: 'donut',
+        title: `${donutCandidate.label} Share`,
+        subtitle: `Share of ${formatIndianNumber(totalSliceCount)} ${entityNoun} across ${slices.length} ${donutCandidate.label.toLowerCase()} groups`,
+        xLabel: donutCandidate.label,
+        yLabel: `Count of ${entityNoun}`,
+        data: slices.map((t) => ({
+          label: t.value,
+          value: t.count,
+          meta: `${formatPercent(t.pct)} share`,
+        })),
+        donutTotal: totalSliceCount,
+        entityNoun,
+        basis: basisLine,
+      });
+    }
   } else {
     const barCandidate =
       activeCols.find(
@@ -1979,17 +2045,132 @@ function buildCharts(
   return charts.slice(0, 8);
 }
 
-/**
- * Master deterministic analysis pipeline — converts any ParsedDataset into a complete Manager-Ready Report.
- */
-export function runAutoAnalysis(
-  dataset: ParsedDataset,
-  typeOverrides: Record<string, ColumnType | 'SKIP'> = {}
-): AnalysisReport {
-  const cleaning = cleanDataset(dataset);
-  const profiles = classifyColumns(dataset.columns, cleaning, typeOverrides);
-  const { industry, confidence: industryConfidence, entityNoun } = detectIndustry(dataset.columns);
+export interface AnalysisOptions {
+  isMobile?: boolean;
+  onProgress?: (progress: AnalysisProgress) => void;
+}
 
+/**
+ * Lightweight cleaning context without row copies — lets UI re-run column overrides
+ * against the single copy of `report.cleanedRows` without retaining a duplicate raw dataset.
+ */
+export interface CleaningContext {
+  fileName: string;
+  fileFormat: ParsedDataset['fileFormat'];
+  columns: string[];
+  rawRowCount: number;
+  cleanRowCount: number;
+  summaryRowsRemoved: number;
+  duplicateRowsRemoved: number;
+  brokenValuesFixed: number;
+  missingCellsTotal: number;
+  totalCells: number;
+  cleaningLog: CleaningResult['cleaningLog'];
+  columnMeta: CleaningResult['columnMeta'];
+  layer1: CleaningResult['layer1'];
+  detailSampling?: DetailSamplingInfo;
+}
+
+export function extractCleaningContext(
+  cleaning: CleaningResult,
+  columns: string[],
+  fileName: string,
+  fileFormat: ParsedDataset['fileFormat']
+): CleaningContext {
+  return {
+    fileName,
+    fileFormat,
+    columns,
+    rawRowCount: cleaning.rawRowCount,
+    cleanRowCount: cleaning.cleanRowCount,
+    summaryRowsRemoved: cleaning.summaryRowsRemoved,
+    duplicateRowsRemoved: cleaning.duplicateRowsRemoved,
+    brokenValuesFixed: cleaning.brokenValuesFixed,
+    missingCellsTotal: cleaning.missingCellsTotal,
+    totalCells: cleaning.totalCells,
+    cleaningLog: cleaning.cleaningLog,
+    columnMeta: cleaning.columnMeta,
+    layer1: cleaning.layer1,
+    detailSampling: cleaning.detailSampling,
+  };
+}
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function buildTopCorrelations(
+  rows: CleanedRow[],
+  profiles: ColumnProfile[],
+  entityNoun: string
+): CorrelationPair[] {
+  const numericPool = profiles.filter(
+    (c) =>
+      !c.skipped &&
+      !c.isYearOrCode &&
+      (c.type === 'Continuous' ||
+        c.type === 'Discrete' ||
+        (c.type === 'Ordinal' && c.mean !== undefined))
+  );
+  const rawCorrs: {
+    colA: ColumnProfile;
+    colB: ColumnProfile;
+    r: number;
+    n: number;
+  }[] = [];
+  for (let i = 0; i < numericPool.length; i++) {
+    for (let j = i + 1; j < numericPool.length; j++) {
+      const a = numericPool[i];
+      const b = numericPool[j];
+      const { r, n } = pearsonFromRows(rows, a.name, b.name);
+      if (r !== null && Math.abs(r) >= 0.32) {
+        rawCorrs.push({ colA: a, colB: b, r, n });
+      }
+    }
+  }
+  return rawCorrs
+    .sort((a, b) => Math.abs(b.r) - Math.abs(a.r))
+    .slice(0, 4)
+    .map(({ colA, colB, r, n }) => {
+      const absR = Math.abs(r);
+      const direction: 'same' | 'opposite' = r >= 0 ? 'same' : 'opposite';
+      const strengthLabel: CorrelationPair['strengthLabel'] =
+        absR >= 0.7 ? 'Very strong' : absR >= 0.5 ? 'Strong' : 'Moderate';
+      return {
+        id: `corr-${colA.name}-${colB.name}`,
+        colALabel: colA.label,
+        colBLabel: colB.label,
+        direction,
+        strengthLabel,
+        strengthPct: Math.min(100, Math.max(10, Math.round(absR * 100))),
+        summary:
+          direction === 'same'
+            ? `Higher ${colA.label} consistently goes hand-in-hand with higher ${colB.label}.`
+            : `When ${colA.label} rises, ${colB.label} tends to drop.`,
+        basis: `Across ${formatIndianNumber(n)} paired ${entityNoun}`,
+      };
+    });
+}
+
+function assembleReportFromParts(
+  cleaning: CleaningResult,
+  columns: string[],
+  fileName: string,
+  fileFormat: ParsedDataset['fileFormat'],
+  profiles: ColumnProfile[],
+  industry: IndustryType,
+  industryConfidence: number,
+  entityNoun: string,
+  primaryMeasure: ColumnProfile | null,
+  moneyMeasure: ColumnProfile | null,
+  dateRangeLabel: string | null,
+  periodComparison: PeriodComparison | null,
+  periodComparisonNote: string | null,
+  managerQuestions: ManagerQuestion[],
+  insights: KeyInsight[],
+  charts: ChartSpec[],
+  topCorrelations: CorrelationPair[]
+): AnalysisReport {
   // Append outlier & skipped column notes to Cleaning Log
   const cleaningLog = [...cleaning.cleaningLog];
   const outlierCols = profiles.filter((c) => !c.skipped && c.outlierCount > 0);
@@ -2022,73 +2203,20 @@ export function runAutoAnalysis(
     });
   }
 
-  const moneyMeasure = pickMoneyMeasure(profiles, industry);
-  const primaryMeasure = pickPrimaryMeasure(profiles, industry);
-  const dateCol = pickPrimaryDate(profiles);
-  const dateRangeLabel = dateCol?.dateRangeLabel ?? null;
-
-  const basisLine = dateRangeLabel
-    ? `Based on ${formatIndianNumber(cleaning.cleanedRows.length)} ${entityNoun}, ${dateRangeLabel}`
-    : `Based on ${formatIndianNumber(cleaning.cleanedRows.length)} ${entityNoun}`;
-
   const health = computeHealthScore(cleaning, profiles);
 
-  // Never run a money/sales period comparison with a non-money fallback (like quantity) on commerce/banking files
-  const isRevenueDomain =
-    industry === 'E-Commerce' || industry === 'Food Delivery' || industry === 'Banking';
-  const periodMeasure = isRevenueDomain ? moneyMeasure : primaryMeasure;
-  let periodComparison: PeriodComparison | null = null;
-  let periodComparisonNote: string | null = null;
-
-  if (dateCol && isRevenueDomain && !moneyMeasure) {
-    periodComparisonNote =
-      'Period revenue comparison is not available for this file — no valid money or amount column was parsed.';
-  } else {
-    const periodResult = computePeriodComparison(
-      cleaning.cleanedRows,
-      dateCol,
-      periodMeasure,
-      entityNoun
-    );
-    periodComparison = periodResult.comparison;
-    periodComparisonNote = periodResult.note;
-  }
-
-  const managerQuestions = buildManagerQuestions(
-    cleaning.cleanedRows,
-    profiles,
-    industry,
-    primaryMeasure,
-    moneyMeasure,
-    periodComparison,
-    basisLine,
-    entityNoun
-  );
-  const insights = buildKeyInsights(
-    cleaning.cleanedRows,
-    profiles,
-    primaryMeasure,
-    dateCol,
-    periodComparison,
-    basisLine,
-    entityNoun
-  );
-  const charts = buildCharts(
-    cleaning.cleanedRows,
-    profiles,
-    primaryMeasure,
-    dateCol,
-    basisLine,
-    entityNoun
-  );
-
-  // Dashboard Top KPI: main money (preferring NET) or primary measure + full Money Summary
+  // Dashboard Top KPI: Layer 1 exact full-file headline total (never sampled on any device)
   const moneySummary = buildMoneySummary(profiles, moneyMeasure);
   const kpiCol = moneyMeasure ?? primaryMeasure;
   let primaryMetric: PrimaryMetricSummary | null = null;
   if (kpiCol && kpiCol.sum !== undefined && kpiCol.mean !== undefined) {
     const avgOnly = isAverageOnlyMeasure(kpiCol);
     const val = avgOnly ? kpiCol.mean : kpiCol.sum;
+    const formattedExact = formatMeasure(val, {
+      isCurrency: kpiCol.isCurrency,
+      isPercentage: kpiCol.isPercentage,
+      compact: false,
+    });
     primaryMetric = {
       label: avgOnly ? `Average ${kpiCol.label}` : `Total ${kpiCol.label}`,
       formattedValue: formatMeasure(val, {
@@ -2096,6 +2224,8 @@ export function runAutoAnalysis(
         isPercentage: kpiCol.isPercentage,
         compact: !avgOnly,
       }),
+      exactValue: val,
+      formattedExactValue: formattedExact,
       sublabel: avgOnly
         ? `Across ${formatIndianNumber(kpiCol.validCount)} ${entityNoun}`
         : `Average ${formatMeasure(kpiCol.mean, {
@@ -2148,64 +2278,6 @@ export function runAutoAnalysis(
       };
     });
 
-  // Dashboard Top Connections / Correlations (plain language, no statistical jargon)
-  const numericPool = profiles.filter(
-    (c) =>
-      !c.skipped &&
-      !c.isYearOrCode &&
-      (c.type === 'Continuous' ||
-        c.type === 'Discrete' ||
-        (c.type === 'Ordinal' && c.mean !== undefined))
-  );
-  const rawCorrs: {
-    colA: ColumnProfile;
-    colB: ColumnProfile;
-    r: number;
-    n: number;
-  }[] = [];
-  for (let i = 0; i < numericPool.length; i++) {
-    for (let j = i + 1; j < numericPool.length; j++) {
-      const a = numericPool[i];
-      const b = numericPool[j];
-      const xs: number[] = [];
-      const ys: number[] = [];
-      for (const row of cleaning.cleanedRows) {
-        const vx = getRowNumber(row, a.name);
-        const vy = getRowNumber(row, b.name);
-        if (vx !== null && vy !== null) {
-          xs.push(vx);
-          ys.push(vy);
-        }
-      }
-      const r = pearsonR(xs, ys);
-      if (r !== null && Math.abs(r) >= 0.32) {
-        rawCorrs.push({ colA: a, colB: b, r, n: xs.length });
-      }
-    }
-  }
-  const topCorrelations: CorrelationPair[] = rawCorrs
-    .sort((a, b) => Math.abs(b.r) - Math.abs(a.r))
-    .slice(0, 4)
-    .map(({ colA, colB, r, n }) => {
-      const absR = Math.abs(r);
-      const direction: 'same' | 'opposite' = r >= 0 ? 'same' : 'opposite';
-      const strengthLabel: CorrelationPair['strengthLabel'] =
-        absR >= 0.7 ? 'Very strong' : absR >= 0.5 ? 'Strong' : 'Moderate';
-      return {
-        id: `corr-${colA.name}-${colB.name}`,
-        colALabel: colA.label,
-        colBLabel: colB.label,
-        direction,
-        strengthLabel,
-        strengthPct: Math.min(100, Math.max(10, Math.round(absR * 100))),
-        summary:
-          direction === 'same'
-            ? `Higher ${colA.label} consistently goes hand-in-hand with higher ${colB.label}.`
-            : `When ${colA.label} rises, ${colB.label} tends to drop.`,
-        basis: `Across ${formatIndianNumber(n)} paired ${entityNoun}`,
-      };
-    });
-
   return {
     id: `rpt-${Date.now()}`,
     generatedAt: new Date().toLocaleDateString('en-IN', {
@@ -2213,14 +2285,16 @@ export function runAutoAnalysis(
       month: 'short',
       year: 'numeric',
     }),
-    fileName: dataset.fileName,
-    fileFormat: dataset.fileFormat,
+    fileName,
+    fileFormat,
     industry,
     industryConfidence,
     rowCountRaw: cleaning.rawRowCount,
-    rowCountClean: cleaning.cleanedRows.length,
-    samplingInfo: dataset.samplingInfo,
-    columnCount: dataset.columns.length,
+    rowCountClean: cleaning.cleanRowCount,
+    detailRowCount: cleaning.cleanedRows.length,
+    detailSampling: cleaning.detailSampling,
+    layer1: cleaning.layer1,
+    columnCount: columns.length,
     dateRangeLabel,
     entityNoun,
     primaryMetric,
@@ -2238,4 +2312,458 @@ export function runAutoAnalysis(
     topCorrelations,
     charts,
   };
+}
+
+function buildBasisLine(
+  cleaning: CleaningResult,
+  entityNoun: string,
+  dateRangeLabel: string | null
+): string {
+  const base = cleaning.detailSampling
+    ? `Based on representative sample of ${formatIndianNumber(cleaning.cleanedRows.length)} of ${formatIndianNumber(cleaning.cleanRowCount)} ${entityNoun} (mobile)`
+    : `Based on ${formatIndianNumber(cleaning.cleanRowCount)} ${entityNoun}`;
+  return dateRangeLabel ? `${base}, ${dateRangeLabel}` : base;
+}
+
+function finalizeAnalysisSync(
+  cleaning: CleaningResult,
+  columns: string[],
+  fileName: string,
+  fileFormat: ParsedDataset['fileFormat'],
+  typeOverrides: Record<string, ColumnType | 'SKIP'> = {}
+): AnalysisReport {
+  const profiles = classifyColumns(columns, cleaning, typeOverrides);
+  const { industry, confidence: industryConfidence, entityNoun } = detectIndustry(columns);
+
+  const moneyMeasure = pickMoneyMeasure(profiles, industry);
+  const primaryMeasure = pickPrimaryMeasure(profiles, industry);
+  const dateCol = pickPrimaryDate(profiles);
+  const dateRangeLabel = dateCol?.dateRangeLabel ?? null;
+  const basisLine = buildBasisLine(cleaning, entityNoun, dateRangeLabel);
+
+  const isRevenueDomain =
+    industry === 'E-Commerce' || industry === 'Food Delivery' || industry === 'Banking';
+  const periodMeasure = isRevenueDomain ? moneyMeasure : primaryMeasure;
+  let periodComparison: PeriodComparison | null = null;
+  let periodComparisonNote: string | null = null;
+
+  if (dateCol && isRevenueDomain && !moneyMeasure) {
+    periodComparisonNote =
+      'Period revenue comparison is not available for this file — no valid money or amount column was parsed.';
+  } else {
+    const periodResult = computePeriodComparison(
+      cleaning.cleanedRows,
+      dateCol,
+      periodMeasure,
+      entityNoun
+    );
+    periodComparison = periodResult.comparison;
+    periodComparisonNote = periodResult.note;
+  }
+
+  const managerQuestions = buildManagerQuestions(
+    cleaning.cleanedRows,
+    profiles,
+    industry,
+    primaryMeasure,
+    moneyMeasure,
+    periodComparison,
+    basisLine,
+    entityNoun
+  );
+  const insights = buildKeyInsights(
+    cleaning.cleanedRows,
+    profiles,
+    primaryMeasure,
+    dateCol,
+    periodComparison,
+    basisLine,
+    entityNoun
+  );
+  const charts = buildCharts(
+    cleaning.cleanedRows,
+    profiles,
+    primaryMeasure,
+    dateCol,
+    basisLine,
+    entityNoun,
+    cleaning.detailSampling
+  );
+  const topCorrelations = buildTopCorrelations(cleaning.cleanedRows, profiles, entityNoun);
+
+  return assembleReportFromParts(
+    cleaning,
+    columns,
+    fileName,
+    fileFormat,
+    profiles,
+    industry,
+    industryConfidence,
+    entityNoun,
+    primaryMeasure,
+    moneyMeasure,
+    dateRangeLabel,
+    periodComparison,
+    periodComparisonNote,
+    managerQuestions,
+    insights,
+    charts,
+    topCorrelations
+  );
+}
+
+async function finalizeAnalysisAsync(
+  cleaning: CleaningResult,
+  columns: string[],
+  fileName: string,
+  fileFormat: ParsedDataset['fileFormat'],
+  typeOverrides: Record<string, ColumnType | 'SKIP'> = {},
+  onProgress?: (progress: AnalysisProgress) => void
+): Promise<AnalysisReport> {
+  const totalRows = cleaning.cleanRowCount;
+
+  onProgress?.({
+    stageIndex: 2,
+    phase: 'Classifying columns & computing exact totals',
+    processedRows: totalRows,
+    totalRows,
+    percent: 58,
+  });
+  await yieldToMain();
+
+  const profiles = classifyColumns(columns, cleaning, typeOverrides);
+  const { industry, confidence: industryConfidence, entityNoun } = detectIndustry(columns);
+
+  const moneyMeasure = pickMoneyMeasure(profiles, industry);
+  const primaryMeasure = pickPrimaryMeasure(profiles, industry);
+  const dateCol = pickPrimaryDate(profiles);
+  const dateRangeLabel = dateCol?.dateRangeLabel ?? null;
+  const basisLine = buildBasisLine(cleaning, entityNoun, dateRangeLabel);
+
+  onProgress?.({
+    stageIndex: 3,
+    phase: 'Comparing periods & building insights',
+    processedRows: totalRows,
+    totalRows,
+    percent: 72,
+  });
+  await yieldToMain();
+
+  const isRevenueDomain =
+    industry === 'E-Commerce' || industry === 'Food Delivery' || industry === 'Banking';
+  const periodMeasure = isRevenueDomain ? moneyMeasure : primaryMeasure;
+  let periodComparison: PeriodComparison | null = null;
+  let periodComparisonNote: string | null = null;
+
+  if (dateCol && isRevenueDomain && !moneyMeasure) {
+    periodComparisonNote =
+      'Period revenue comparison is not available for this file — no valid money or amount column was parsed.';
+  } else {
+    const periodResult = computePeriodComparison(
+      cleaning.cleanedRows,
+      dateCol,
+      periodMeasure,
+      entityNoun
+    );
+    periodComparison = periodResult.comparison;
+    periodComparisonNote = periodResult.note;
+  }
+
+  const managerQuestions = buildManagerQuestions(
+    cleaning.cleanedRows,
+    profiles,
+    industry,
+    primaryMeasure,
+    moneyMeasure,
+    periodComparison,
+    basisLine,
+    entityNoun
+  );
+  const insights = buildKeyInsights(
+    cleaning.cleanedRows,
+    profiles,
+    primaryMeasure,
+    dateCol,
+    periodComparison,
+    basisLine,
+    entityNoun
+  );
+
+  onProgress?.({
+    stageIndex: 4,
+    phase: 'Generating charts & correlations',
+    processedRows: totalRows,
+    totalRows,
+    percent: 86,
+  });
+  await yieldToMain();
+
+  const charts = buildCharts(
+    cleaning.cleanedRows,
+    profiles,
+    primaryMeasure,
+    dateCol,
+    basisLine,
+    entityNoun,
+    cleaning.detailSampling
+  );
+  const topCorrelations = buildTopCorrelations(cleaning.cleanedRows, profiles, entityNoun);
+
+  onProgress?.({
+    stageIndex: 5,
+    phase: 'Finalizing manager-ready report',
+    processedRows: totalRows,
+    totalRows,
+    percent: 100,
+  });
+  await yieldToMain();
+
+  return assembleReportFromParts(
+    cleaning,
+    columns,
+    fileName,
+    fileFormat,
+    profiles,
+    industry,
+    industryConfidence,
+    entityNoun,
+    primaryMeasure,
+    moneyMeasure,
+    dateRangeLabel,
+    periodComparison,
+    periodComparisonNote,
+    managerQuestions,
+    insights,
+    charts,
+    topCorrelations
+  );
+}
+
+/**
+ * Re-run classification & report assembly from the single existing copy of `cleanedRows`
+ * and lightweight `CleaningContext` (zero duplicate row storage in memory).
+ */
+export function rebuildReportWithOverrides(
+  cleanedRows: CleanedRow[],
+  context: CleaningContext,
+  typeOverrides: Record<string, ColumnType | 'SKIP'>
+): AnalysisReport {
+  const cleaning: CleaningResult = {
+    cleanedRows,
+    rawRowCount: context.rawRowCount,
+    cleanRowCount: context.cleanRowCount,
+    summaryRowsRemoved: context.summaryRowsRemoved,
+    duplicateRowsRemoved: context.duplicateRowsRemoved,
+    brokenValuesFixed: context.brokenValuesFixed,
+    missingCellsTotal: context.missingCellsTotal,
+    totalCells: context.totalCells,
+    cleaningLog: context.cleaningLog,
+    columnMeta: context.columnMeta,
+    layer1: context.layer1,
+    detailSampling: context.detailSampling,
+  };
+  return finalizeAnalysisSync(
+    cleaning,
+    context.columns,
+    context.fileName,
+    context.fileFormat,
+    typeOverrides
+  );
+}
+
+/**
+ * Chunked async analysis for an in-memory ParsedDataset (samples, pasted tables, Excel/JSON/XML).
+ * Feeds StreamingCleaner in non-blocking chunks so the browser UI never freezes.
+ */
+export async function analyzeDatasetAsync(
+  dataset: ParsedDataset,
+  typeOverrides: Record<string, ColumnType | 'SKIP'> = {},
+  options?: AnalysisOptions
+): Promise<{ report: AnalysisReport; context: CleaningContext }> {
+  const isMobile = options?.isMobile ?? detectMobileDevice();
+  const onProgress = options?.onProgress;
+
+  try {
+    const { columns, rows } = dataset;
+    const totalRaw = rows.length;
+
+    const sniffCount = Math.min(totalRaw, 2000);
+    const sniffRows: unknown[][] = new Array(sniffCount);
+    for (let i = 0; i < sniffCount; i++) {
+      const r = rows[i];
+      const arr = new Array<unknown>(columns.length);
+      for (let c = 0; c < columns.length; c++) {
+        arr[c] = r[columns[c]];
+      }
+      sniffRows[i] = arr;
+    }
+
+    const cleaner = new StreamingCleaner(columns, sniffRows, { isMobile });
+    const CHUNK_SIZE = 5000;
+
+    for (let i = 0; i < totalRaw; i += CHUNK_SIZE) {
+      const end = Math.min(totalRaw, i + CHUNK_SIZE);
+      for (let j = i; j < end; j++) {
+        cleaner.processObjectRow(rows[j]);
+      }
+      const pct = Math.min(52, Math.round(10 + (end / Math.max(1, totalRaw)) * 42));
+      onProgress?.({
+        stageIndex: end < totalRaw / 2 ? 0 : 1,
+        phase: 'Cleaning & computing exact full-file totals',
+        processedRows: end,
+        totalRows: totalRaw,
+        percent: pct,
+      });
+      if (end < totalRaw) {
+        await yieldToMain();
+      }
+    }
+
+    const cleaning = cleaner.finalize();
+    const context = extractCleaningContext(cleaning, columns, dataset.fileName, dataset.fileFormat);
+    const report = await finalizeAnalysisAsync(
+      cleaning,
+      columns,
+      dataset.fileName,
+      dataset.fileFormat,
+      typeOverrides,
+      onProgress
+    );
+    return { report, context };
+  } catch (err) {
+    if (err instanceof FriendlyFileError) throw err;
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
+    throw err;
+  }
+}
+
+/**
+ * True single-pass streaming file analyzer:
+ * - CSV/TSV/TXT: streams directly from `File` in 1 MB chunks -> StreamingCleaner -> Layer 1 + Layer 2
+ *   without ever holding the raw CSV string or a duplicate row array in memory.
+ * - Excel/JSON/XML: parses then runs chunked async StreamingCleaner.
+ * - Catches genuine browser memory allocation failures with the honest safety-valve message.
+ */
+export async function analyzeUploadedFile(
+  file: File,
+  options?: AnalysisOptions
+): Promise<{ report: AnalysisReport; context: CleaningContext }> {
+  const isMobile = options?.isMobile ?? detectMobileDevice();
+  const onProgress = options?.onProgress;
+  const lower = file.name.toLowerCase();
+
+  try {
+    if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+      onProgress?.({
+        stageIndex: 0,
+        phase: 'Inspecting columns & headers',
+        processedRows: 0,
+        percent: 4,
+      });
+      await yieldToMain();
+
+      const forcedDelimiter = lower.endsWith('.tsv') ? '\t' : undefined;
+      const { headers, delimiter, sniffRows } = await sniffCsvFile(file, 1200, forcedDelimiter);
+      const cleaner = new StreamingCleaner(headers, sniffRows, { isMobile });
+
+      let processedRaw = 0;
+      let prevBytesRead = 0;
+      const SUB_CHUNK = 5000;
+
+      await streamCsvFileChunks(
+        file,
+        delimiter,
+        async (batch, bytesRead, totalBytes) => {
+          const chunkSpan = Math.max(0, bytesRead - prevBytesRead);
+          const batchLen = Math.max(1, batch.length);
+
+          for (let i = 0; i < batch.length; i += SUB_CHUNK) {
+            const end = Math.min(batch.length, i + SUB_CHUNK);
+            for (let j = i; j < end; j++) {
+              cleaner.processArrayRow(batch[j]);
+            }
+            processedRaw += end - i;
+
+            const effectiveBytes = prevBytesRead + (end / batchLen) * chunkSpan;
+            const byteFraction = totalBytes > 0 ? Math.min(1, effectiveBytes / totalBytes) : 1;
+            const isAtEnd = bytesRead >= totalBytes && end >= batch.length;
+            const estimatedTotal = isAtEnd
+              ? processedRaw
+              : byteFraction > 0.02
+                ? Math.max(processedRaw, Math.round(processedRaw / byteFraction))
+                : undefined;
+
+            onProgress?.({
+              stageIndex: byteFraction < 0.5 ? 0 : 1,
+              phase: 'Reading, cleaning & computing full-file totals',
+              processedRows: processedRaw,
+              totalRows: estimatedTotal,
+              percent: Math.min(52, Math.round(6 + byteFraction * 46)),
+            });
+            await yieldToMain();
+          }
+
+          prevBytesRead = bytesRead;
+        },
+        1024 * 1024
+      );
+
+      if (cleaner.rawRowCount < 2) {
+        throw new FriendlyFileError(
+          'We found headers, but not enough data rows to analyse. Add at least two rows of data and try again.'
+        );
+      }
+
+      const cleaning = cleaner.finalize();
+      const context = extractCleaningContext(cleaning, headers, file.name, 'CSV');
+      const report = await finalizeAnalysisAsync(
+        cleaning,
+        headers,
+        file.name,
+        'CSV',
+        {},
+        onProgress
+      );
+      return { report, context };
+    }
+
+    // Excel / JSON / XML
+    onProgress?.({
+      stageIndex: 0,
+      phase: 'Reading file contents',
+      processedRows: 0,
+      percent: 8,
+    });
+    await yieldToMain();
+
+    const parsed = await parseUploadedFile(file);
+    return await analyzeDatasetAsync(parsed, {}, { isMobile, onProgress });
+  } catch (err) {
+    if (err instanceof FriendlyFileError) throw err;
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Master deterministic synchronous analysis pipeline — converts any ParsedDataset into a complete Manager-Ready Report.
+ * Accepts optional `{ isMobile }` so tests and callers can exercise both desktop full-file and mobile two-layer modes.
+ */
+export function runAutoAnalysis(
+  dataset: ParsedDataset,
+  typeOverrides: Record<string, ColumnType | 'SKIP'> = {},
+  options?: { isMobile?: boolean }
+): AnalysisReport {
+  const cleaning = cleanDataset(dataset, { isMobile: options?.isMobile });
+  return finalizeAnalysisSync(
+    cleaning,
+    dataset.columns,
+    dataset.fileName,
+    dataset.fileFormat,
+    typeOverrides
+  );
 }

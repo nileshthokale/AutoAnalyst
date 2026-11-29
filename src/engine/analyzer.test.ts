@@ -8,7 +8,7 @@ import {
   FriendlyFileError,
 } from './parsers';
 import { buildBankingSample, buildEcommerceSample, buildFoodDeliverySample } from './samples';
-import { runAutoAnalysis } from './analyzer';
+import { analyzeUploadedFile, runAutoAnalysis } from './analyzer';
 import {
   computeNiceTicks,
   formatAxisCompact,
@@ -20,6 +20,11 @@ import { buildCleanedCsv, buildCleanedExcelBuffer, buildPrintableHtmlReport } fr
 import { buildChartTakeaway, DEFAULT_SECTION_VISIBILITY } from './dashboardPrefs';
 import { slugifyChartTitle } from './chartPngExporter';
 import { detectLocalMode } from './mode';
+import {
+  formatMobileSamplingNotice,
+  isMemoryError,
+  MEMORY_SAFETY_ERROR_MESSAGE,
+} from './uploadLimits';
 
 test('Indian number and currency formatting works accurately', () => {
   assert.equal(formatIndianNumber(124500), '1,24,500');
@@ -610,31 +615,171 @@ test('Pharmacy Fix 4: Purchase Rate uses ₹ (never %) in alerts, and expiry_dat
   );
 });
 
-test('Pharmacy Fix 5: Large CSV over 15,000 rows is deterministically sampled without crashing and logs sampling notice', () => {
-  const totalDataRows = 22_000;
-  const lines: string[] = ['sku_id,category,mrp,net_amount'];
-  for (let i = 1; i <= totalDataRows; i++) {
-    const cat = i % 3 === 0 ? 'Tablets' : i % 3 === 1 ? 'Syrups' : 'Injections';
-    lines.push(`SKU-${i},${cat},${100 + (i % 50)},${80 + (i % 40)}`);
+test('Two-Layer Row Policy — DESKTOP 100,000 rows: exact 1,000,000 total, full-file charts & CSV export, zero sample wording', () => {
+  const totalDataRows = 100_000;
+  const channels = ['Web', 'App', 'Partner', 'Direct'];
+  const regions = ['North', 'South', 'East', 'West', 'Central'];
+  const payments = ['UPI', 'Card', 'NetBanking', 'Wallet'];
+  const lines = new Array<string>(totalDataRows + 1);
+  lines[0] = 'row_id,order_date,channel,region,payment_method,amount,score,units,latency_ms';
+  for (let i = 0; i < totalDataRows; i++) {
+    const month = String((i % 12) + 1).padStart(2, '0');
+    const day = String((i % 28) + 1).padStart(2, '0');
+    const channel = channels[i % channels.length];
+    const region = regions[i % regions.length];
+    const payment = payments[i % payments.length];
+    // Skewed score with clear outliers every 250th row to trigger box plot
+    const score = i % 250 === 0 ? 980 : 40 + (i % 35);
+    const units = 1 + (i % 9);
+    const latency = 120 + units * 18 + (i % 15);
+    lines[i + 1] = `R-${i + 1},2025-${month}-${day},${channel},${region},${payment},10,${score},${units},${latency}`;
   }
 
-  const ds = parseCsvText(lines.join('\n'), 'products_22k.csv');
-  assert.ok(ds.samplingInfo !== undefined, 'Expected samplingInfo on >15,000 row CSV');
-  assert.equal(ds.samplingInfo.totalRows, totalDataRows);
-  assert.equal(ds.samplingInfo.sampledRows, 15_000);
-  assert.equal(ds.rows.length, 15_000);
-  // First and last rows preserved deterministically
-  assert.equal(ds.rows[0].sku_id, 'SKU-1');
-  assert.equal(ds.rows[ds.rows.length - 1].sku_id, `SKU-${totalDataRows}`);
+  const ds = parseCsvText(lines.join('\n'), 'desktop_100k.csv');
+  assert.equal(ds.rows.length, totalDataRows, 'Parser must return ALL 100,000 rows without capping');
 
-  const report = runAutoAnalysis(ds);
-  assert.equal(report.samplingInfo?.totalRows, totalDataRows);
-  assert.equal(report.samplingInfo?.sampledRows, 15_000);
+  const t0 = performance.now();
+  const report = runAutoAnalysis(ds, {}, { isMobile: false });
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(report.rowCountClean, totalDataRows);
+  assert.equal(report.cleanedRows.length, totalDataRows);
+  assert.equal(report.detailSampling, undefined, 'Desktop must NEVER sample detail');
+
+  // Layer 1 exact headline total: 100,000 * 10 = 1,000,000
+  assert.equal(report.layer1?.columns.amount?.sum, 1_000_000);
+  assert.equal(report.layer1?.columns.amount?.mean, 10);
+  assert.equal(report.layer1?.columns.amount?.min, 10);
+  assert.equal(report.layer1?.columns.amount?.max, 10);
+  assert.equal(report.primaryMetric?.exactValue, 1_000_000);
+
+  // All key chart types computed from full 100,000 rows
+  const boxPlot = report.charts.find((c) => c.kind === 'box_plot');
+  const heatmap = report.charts.find((c) => c.kind === 'correlation_heatmap');
+  const donut = report.charts.find((c) => c.kind === 'donut');
+  assert.ok(boxPlot && boxPlot.boxPlot, 'Expected box_plot on 100k dataset');
+  assert.equal(boxPlot.boxPlot.count, totalDataRows);
+  assert.ok(heatmap && heatmap.heatmap, 'Expected correlation_heatmap on 100k dataset');
+  assert.ok(heatmap.basis.includes('1,00,000'));
+  assert.ok(donut && donut.donutTotal === totalDataRows, 'Expected donut computed from all 100,000 rows');
+
+  // Cleaned CSV export has EXACTLY 100,000 data rows
+  const csv = buildCleanedCsv(report);
+  const csvLines = csv.split('\n');
+  assert.equal(csvLines.length, totalDataRows + 1, 'Cleaned CSV must contain header + 100,000 data rows');
+
+  // Zero limit or sample wording anywhere in HTML report or cleaning log
+  const html = buildPrintableHtmlReport(report);
+  assert.ok(!/sample of/i.test(html), 'Desktop HTML report must never contain "sample of"');
   assert.ok(
-    report.cleaningLog.some(
-      (a) => a.category === 'sampling' && a.summary.includes('15,000') && a.summary.includes('22,000')
-    ),
-    'Expected visible sampling notice in cleaningLog'
+    !report.cleaningLog.some((a) => a.category === 'sampling'),
+    'Desktop cleaningLog must never contain a sampling entry'
+  );
+  assert.ok(elapsedMs < 30_000, `100k desktop analysis took unexpectedly long: ${elapsedMs}ms`);
+
+  // Built-in E-Commerce sample parity check (256 rows, Total Price ₹35.4 L, Health 77/100)
+  const ecom = runAutoAnalysis(buildEcommerceSample());
+  assert.equal(ecom.rowCountClean, 256);
+  assert.equal(ecom.primaryMetric?.formattedValue, '₹35.4 L');
+  assert.equal(ecom.health.score, 77);
+});
+
+test('Two-Layer Row Policy — MOBILE 100,000 rows: exact 1,000,000 Layer 1 total + 30,000 spread sample across entire date range', () => {
+  const totalDataRows = 100_000;
+  const channels = ['Web', 'App', 'Partner', 'Direct'];
+  // Deliberately date-sorted across 10 months to prove mobile takes a SPREAD sample, NEVER first 30,000 rows
+  const lines = new Array<string>(totalDataRows + 1);
+  lines[0] = 'row_id,order_date,channel,amount,score,units';
+  for (let i = 0; i < totalDataRows; i++) {
+    const monthIdx = Math.min(10, Math.floor((i / totalDataRows) * 10) + 1); // 01..10 sorted ascending!
+    const month = String(monthIdx).padStart(2, '0');
+    const day = String((i % 28) + 1).padStart(2, '0');
+    const channel = channels[i % channels.length];
+    const score = i % 200 === 0 ? 950 : 30 + (i % 40);
+    // Inject 1,000 blanks in score across the full file to check full-file Layer 1 missing count
+    const scoreCell = i % 100 === 0 ? '' : String(score);
+    lines[i + 1] = `M-${i + 1},2025-${month}-${day},${channel},10,${scoreCell},${1 + (i % 5)}`;
+  }
+
+  const ds = parseCsvText(lines.join('\n'), 'mobile_100k.csv');
+  const report = runAutoAnalysis(ds, {}, { isMobile: true });
+
+  // Layer 1 headline totals MUST be exact across ALL 100,000 rows!
+  assert.equal(report.rowCountClean, totalDataRows);
+  assert.equal(report.primaryMetric?.exactValue, 1_000_000);
+  assert.equal(report.layer1?.columns.amount?.sum, 1_000_000);
+  assert.equal(report.layer1?.missingCellsTotal, 1_000, 'Missing count must be exact full-file Layer 1 count');
+
+  // Layer 2 detail on mobile >30k uses a 30,000-row SPREAD sample
+  assert.ok(report.detailSampling !== undefined, 'Expected mobile detailSampling above 30,000 rows');
+  assert.equal(report.detailSampling.totalRows, totalDataRows);
+  assert.equal(report.detailSampling.sampledRows, 30_000);
+  assert.equal(report.detailSampling.device, 'mobile');
+  assert.equal(report.cleanedRows.length, 30_000);
+
+  // Spread verification: sampled rows MUST include BOTH earliest (Jan) and latest (Oct) months!
+  const firstSampleDate = String(report.cleanedRows[0].order_date);
+  const lastSampleDate = String(report.cleanedRows[report.cleanedRows.length - 1].order_date);
+  assert.ok(firstSampleDate.startsWith('2025-01-'), `Expected earliest period in spread sample, got ${firstSampleDate}`);
+  assert.ok(lastSampleDate.startsWith('2025-10-'), `Expected latest period in spread sample, got ${lastSampleDate}`);
+
+  // Exact mobile notice wording in HTML report & CSV export contains sampled rows
+  const expectedNotice = formatMobileSamplingNotice(100_000, 30_000);
+  assert.equal(
+    expectedNotice,
+    'Totals from all 1,00,000 rows · Charts and detail from a representative sample of 30,000 rows (mobile).'
+  );
+  const html = buildPrintableHtmlReport(report);
+  assert.ok(html.includes(expectedNotice), 'Expected exact mobile notice in HTML report');
+  assert.equal(buildCleanedCsv(report).split('\n').length, 30_001);
+  assert.equal(
+    report.insights.some((i) => i.kind === 'dominance'),
+    false,
+    'Balanced 25%-each channels must never trigger a false >40% dominance insight on mobile'
+  );
+});
+
+test('Two-Layer Row Policy — MOBILE 20,000 rows: full detail, NO sampling label', () => {
+  const totalDataRows = 20_000;
+  const lines = new Array<string>(totalDataRows + 1);
+  lines[0] = 'row_id,category,amount';
+  for (let i = 0; i < totalDataRows; i++) {
+    lines[i + 1] = `S-${i + 1},${i % 2 === 0 ? 'A' : 'B'},10`;
+  }
+  const ds = parseCsvText(lines.join('\n'), 'mobile_20k.csv');
+  const report = runAutoAnalysis(ds, {}, { isMobile: true });
+
+  assert.equal(report.rowCountClean, totalDataRows);
+  assert.equal(report.cleanedRows.length, totalDataRows);
+  assert.equal(report.detailSampling, undefined, 'Mobile <= 30,000 rows must NOT sample');
+  assert.equal(report.primaryMetric?.exactValue, 200_000);
+  assert.ok(!/sample of/i.test(buildPrintableHtmlReport(report)));
+});
+
+test('Streaming chunked CSV File analysis emits live row progress and preserves exact totals + memory safety detection', async () => {
+  const totalDataRows = 25_000;
+  const lines = new Array<string>(totalDataRows + 1);
+  lines[0] = 'row_id,category,amount,score';
+  for (let i = 0; i < totalDataRows; i++) {
+    lines[i + 1] = `F-${i + 1},${i % 3 === 0 ? 'X' : 'Y'},10,${50 + (i % 20)}`;
+  }
+  const file = new File([lines.join('\n')], 'stream_25k.csv', { type: 'text/csv' });
+  const progressEvents: number[] = [];
+
+  const { report } = await analyzeUploadedFile(file, {
+    isMobile: false,
+    onProgress: (p) => progressEvents.push(p.processedRows),
+  });
+
+  assert.equal(report.rowCountClean, totalDataRows);
+  assert.equal(report.primaryMetric?.exactValue, 250_000);
+  assert.ok(progressEvents.some((n) => n >= 20_000), 'Expected live progress events reaching >= 20,000 rows');
+
+  // Honest memory safety valve checks
+  assert.equal(isMemoryError(new RangeError('Array buffer allocation failed')), true);
+  assert.equal(
+    MEMORY_SAFETY_ERROR_MESSAGE,
+    "This file is too large for this device's browser memory. Try the free local version on a computer, or split the file into smaller parts."
   );
 });
 

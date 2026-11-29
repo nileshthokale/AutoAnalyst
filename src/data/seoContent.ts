@@ -165,7 +165,7 @@ export const SEO_FAQ_ITEMS: SeoFaqItem[] = [
     id: 'faq-formats',
     question: 'Which file formats are supported?',
     answer:
-      'AutoAnalyst supports CSV (.csv and .tsv), Microsoft Excel (.xlsx and .xls), JSON (.json), and XML (.xml) files up to 50 MB directly in the browser. Files with more than 15,000 rows are evenly sampled across the full file so analysis stays fast and representative.',
+      'AutoAnalyst supports CSV (.csv and .tsv), Microsoft Excel (.xlsx and .xls), JSON (.json), and XML (.xml) files directly in your browser. On computers, every headline total, chart, correlation, anomaly, and export is calculated from all rows in your file. On mobile devices, headline totals always come from the full file while charts and detail use all rows up to 30,000 and an evenly spread sample above that.',
   },
   {
     id: 'faq-powerbi',

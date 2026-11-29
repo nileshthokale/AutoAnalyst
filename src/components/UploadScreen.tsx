@@ -3,7 +3,6 @@ import { formatIndianNumber } from '../engine/formatters';
 import type { HistoryEntrySummary } from '../engine/historyStore';
 import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
 import type { SampleDatasetMeta } from '../engine/sampleCatalog';
-import { MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_MB } from '../engine/uploadLimits';
 import { AuroraHero } from './AuroraHero';
 import { HomeHistorySection } from './HomeHistorySection';
 import { MarqueeStrip } from './MarqueeStrip';
@@ -235,7 +234,7 @@ export function UploadScreen({
                       isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/65 dark:text-[#F7F3EA]/70'
                     }`}
                   >
-                    CSV · Excel (.xlsx) · JSON · XML · Up to {MAX_FILE_SIZE_MB} MB
+                    CSV · Excel (.xlsx) · JSON · XML · Runs locally in your browser
                   </p>
 
                   <h3
@@ -266,7 +265,7 @@ export function UploadScreen({
                         isDragging ? 'text-[#C5C0B5]' : 'text-[#111114]/70 dark:text-[#F7F3EA]/70'
                       }`}
                     >
-                      Processed on this device · Files over {formatIndianNumber(MAX_ANALYSIS_ROWS)} rows are evenly sampled
+                      Processed on this device · Full-file analysis · Nothing leaves your browser
                     </p>
                   </div>
                 </div>

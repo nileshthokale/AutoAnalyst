@@ -1,23 +1,19 @@
-import type { ParsedDataset, RawRow, SamplingInfo } from './types';
+import type { ParsedDataset, RawRow } from './types';
 import {
   FriendlyFileError,
-  MAX_ANALYSIS_ROWS,
-  MAX_FILE_SIZE_BYTES,
-  MAX_FILE_SIZE_MB,
+  isMemoryError,
+  MEMORY_SAFETY_ERROR_MESSAGE,
 } from './uploadLimits';
 
-export { FriendlyFileError, MAX_ANALYSIS_ROWS, MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB };
+export { FriendlyFileError };
 
 /**
- * Deterministically select up to `maxRows` evenly spaced items across the full dataset
- * so first/last dates, totals proportions, and distributions remain representative.
+ * Deterministically select up to `maxRows` evenly spaced items across the full sequence
+ * (always spanning from the first item to the last item — never a first-N slice).
  */
-export function sampleRowsDeterministically<T>(
-  items: T[],
-  maxRows = MAX_ANALYSIS_ROWS
-): { rows: T[]; samplingInfo?: SamplingInfo } {
+export function sampleSpreadEvenly<T>(items: T[], maxRows: number): T[] {
   if (items.length <= maxRows) {
-    return { rows: items };
+    return items;
   }
   const sampled: T[] = new Array(maxRows);
   const lastIdx = items.length - 1;
@@ -26,130 +22,17 @@ export function sampleRowsDeterministically<T>(
     const pick = Math.min(lastIdx, Math.floor((i * lastIdx) / denom));
     sampled[i] = items[pick];
   }
-  return {
-    rows: sampled,
-    samplingInfo: {
-      totalRows: items.length,
-      sampledRows: sampled.length,
-    },
-  };
+  return sampled;
 }
 
-/**
- * RFC-4180 aware CSV/TSV/semicolon parser that handles quoted fields, escaped quotes, and CRLF.
- */
-export function parseCsvText(
-  text: string,
-  fileName = 'data.csv',
-  forcedDelimiter?: string
-): ParsedDataset {
-  const cleaned = text.replace(/^\uFEFF/, '').trim();
-  if (!cleaned) {
-    throw new FriendlyFileError(
-      'This file looks empty. Please upload a CSV with a header row and at least two data rows.'
-    );
-  }
-
-  // Detect delimiter from first non-empty line unless caller supplied one
-  const firstLineEnd = cleaned.search(/\r?\n/);
-  const firstLine = firstLineEnd === -1 ? cleaned : cleaned.slice(0, firstLineEnd);
-  const delimiter = forcedDelimiter ?? detectDelimiter(firstLine);
-
-  const matrix: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < cleaned.length; i++) {
-    const ch = cleaned[i];
-    const next = cleaned[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cell += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === delimiter) {
-        row.push(cell.trim());
-        cell = '';
-      } else if (ch === '\r' && next === '\n') {
-        row.push(cell.trim());
-        if (row.some((v) => v !== '')) matrix.push(row);
-        row = [];
-        cell = '';
-        i++;
-      } else if (ch === '\n' || ch === '\r') {
-        row.push(cell.trim());
-        if (row.some((v) => v !== '')) matrix.push(row);
-        row = [];
-        cell = '';
-      } else {
-        cell += ch;
-      }
-    }
-  }
-  row.push(cell.trim());
-  if (row.some((v) => v !== '')) matrix.push(row);
-
-  if (matrix.length < 2) {
-    throw new FriendlyFileError(
-      'We found headers, but not enough data rows to analyse. Add at least two rows of data and try again.'
-    );
-  }
-
-  const rawHeaders = matrix[0];
-  const headers = deduplicateHeaders(rawHeaders);
-
-  if (headers.length === 0) {
-    throw new FriendlyFileError(
-      'We could not find column names in the first row. Make sure the first line lists your column headers.'
-    );
-  }
-
-  // Collect non-empty data row indices before allocating RawRow objects so 200k+ row CSVs stay fast & lean
-  const nonEmptyDataIndices: number[] = [];
-  for (let r = 1; r < matrix.length; r++) {
-    const values = matrix[r];
-    if (values.some((v) => v !== '')) {
-      nonEmptyDataIndices.push(r);
-    }
-  }
-
-  if (nonEmptyDataIndices.length < 2) {
-    throw new FriendlyFileError(
-      'Your file needs at least two rows of data to calculate summaries and charts.'
-    );
-  }
-
-  const { rows: chosenIndices, samplingInfo } = sampleRowsDeterministically(
-    nonEmptyDataIndices,
-    MAX_ANALYSIS_ROWS
-  );
-
-  const rows: RawRow[] = new Array(chosenIndices.length);
-  for (let i = 0; i < chosenIndices.length; i++) {
-    const values = matrix[chosenIndices[i]];
-    const obj: RawRow = {};
-    for (let c = 0; c < headers.length; c++) {
-      obj[headers[c]] = values[c] !== undefined ? values[c] : '';
-    }
-    rows[i] = obj;
-  }
-
-  return {
-    fileName,
-    fileFormat: 'CSV',
-    columns: headers,
-    rows,
-    samplingInfo,
-  };
+export function deduplicateHeaders(raw: string[]): string[] {
+  const seen = new Map<string, number>();
+  return raw.map((h, idx) => {
+    const base = h.trim() || `column_${idx + 1}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count === 0 ? base : `${base}_${count + 1}`;
+  });
 }
 
 function countDelimInLine(line: string, delim: string): number {
@@ -163,7 +46,7 @@ function countDelimInLine(line: string, delim: string): number {
   return count;
 }
 
-function detectDelimiter(headerLine: string): string {
+export function detectDelimiter(headerLine: string): string {
   const candidates = ['\t', ',', ';', '|'];
   let best = ',';
   let bestCount = 0;
@@ -188,7 +71,6 @@ function detectPastedDelimiter(lines: string[]): string | null {
     const counts = sampleLines.map((l) => countDelimInLine(l, delim));
     const headerCount = counts[0] ?? 0;
     if (headerCount < 1) continue;
-    // Reward consistent column separators across sample rows, with slight priority for tab (Excel/Sheets copy-paste)
     const matchingRows = counts.filter((c) => c === headerCount).length;
     const positiveRows = counts.filter((c) => c >= 1).length;
     const consistency = matchingRows / sampleLines.length;
@@ -200,6 +82,283 @@ function detectPastedDelimiter(lines: string[]): string | null {
     }
   }
   return best;
+}
+
+/**
+ * Stateful RFC-4180 CSV chunk scanner that carries quote/cell/CR state cleanly across
+ * arbitrary text chunks without ever copying or materializing the full file matrix.
+ */
+export class StreamingCsvParser {
+  private delimiter: string;
+  private row: string[] = [];
+  private cell = '';
+  private inQuotes = false;
+  private pendingQuote = false;
+  private pendingCR = false;
+
+  constructor(delimiter: string) {
+    this.delimiter = delimiter;
+  }
+
+  pushChunk(chunk: string, onRow: (values: string[]) => void): void {
+    const delim = this.delimiter;
+    let i = 0;
+    const len = chunk.length;
+
+    if (this.pendingCR) {
+      this.pendingCR = false;
+      if (len > 0 && chunk[0] === '\n') {
+        i = 1;
+      }
+    }
+
+    for (; i < len; i++) {
+      const ch = chunk[i];
+
+      if (this.pendingQuote) {
+        this.pendingQuote = false;
+        if (ch === '"') {
+          this.cell += '"';
+          continue;
+        }
+        // Previous quote closed the quoted field; fall through to process `ch` outside quotes
+        this.inQuotes = false;
+      }
+
+      if (this.inQuotes) {
+        if (ch === '"') {
+          if (i + 1 < len) {
+            if (chunk[i + 1] === '"') {
+              this.cell += '"';
+              i++;
+            } else {
+              this.inQuotes = false;
+            }
+          } else {
+            // Quote sits on exact chunk boundary; resolve on next chunk or flush()
+            this.pendingQuote = true;
+          }
+        } else {
+          this.cell += ch;
+        }
+      } else {
+        if (ch === '"' && this.cell.length === 0) {
+          this.inQuotes = true;
+        } else if (ch === delim) {
+          this.row.push(this.cell.trim());
+          this.cell = '';
+        } else if (ch === '\r') {
+          this.row.push(this.cell.trim());
+          this.emitRow(onRow);
+          this.row = [];
+          this.cell = '';
+          if (i + 1 < len) {
+            if (chunk[i + 1] === '\n') i++;
+          } else {
+            this.pendingCR = true;
+          }
+        } else if (ch === '\n') {
+          this.row.push(this.cell.trim());
+          this.emitRow(onRow);
+          this.row = [];
+          this.cell = '';
+        } else {
+          this.cell += ch;
+        }
+      }
+    }
+  }
+
+  flush(onRow: (values: string[]) => void): void {
+    if (this.pendingQuote) {
+      this.pendingQuote = false;
+      this.inQuotes = false;
+    }
+    if (this.row.length > 0 || this.cell.length > 0) {
+      this.row.push(this.cell.trim());
+      this.emitRow(onRow);
+      this.row = [];
+      this.cell = '';
+    }
+  }
+
+  private emitRow(onRow: (values: string[]) => void): void {
+    for (let k = 0; k < this.row.length; k++) {
+      if (this.row[k] !== '') {
+        onRow(this.row);
+        return;
+      }
+    }
+  }
+}
+
+/**
+ * Peek header row + delimiter + initial sniff rows from the beginning of a CSV File
+ * without loading the full file into memory.
+ */
+export async function sniffCsvFile(
+  file: File,
+  maxSniffRows = 1200,
+  forcedDelimiter?: string
+): Promise<{ headers: string[]; delimiter: string; sniffRows: string[][] }> {
+  const peekBytes = Math.min(file.size, 512 * 1024);
+  const headText = (await file.slice(0, peekBytes).text()).replace(/^\uFEFF/, '');
+  if (!headText.trim()) {
+    throw new FriendlyFileError(
+      'This file looks empty. Please upload a CSV with a header row and at least two data rows.'
+    );
+  }
+
+  const firstLineEnd = headText.search(/\r?\n/);
+  const firstLine = firstLineEnd === -1 ? headText : headText.slice(0, firstLineEnd);
+  const delimiter = forcedDelimiter ?? detectDelimiter(firstLine);
+
+  const parser = new StreamingCsvParser(delimiter);
+  let headers: string[] | null = null;
+  const sniffRows: string[][] = [];
+
+  const handleRow = (values: string[]) => {
+    if (!headers) {
+      headers = deduplicateHeaders(values);
+      return;
+    }
+    if (sniffRows.length < maxSniffRows) {
+      sniffRows.push(values);
+    }
+  };
+
+  parser.pushChunk(headText, handleRow);
+  if (peekBytes >= file.size) {
+    parser.flush(handleRow);
+  }
+
+  if (!headers || (headers as string[]).length === 0) {
+    throw new FriendlyFileError(
+      'We could not find column names in the first row. Make sure the first line lists your column headers.'
+    );
+  }
+
+  if (sniffRows.length < 2 && peekBytes >= file.size) {
+    throw new FriendlyFileError(
+      'We found headers, but not enough data rows to analyse. Add at least two rows of data and try again.'
+    );
+  }
+
+  return { headers, delimiter, sniffRows };
+}
+
+/**
+ * Stream every data row of a CSV File in 1 MB chunks with async yields between chunks.
+ * Never loads the whole file string or builds a duplicate matrix.
+ */
+export async function streamCsvFileChunks(
+  file: File,
+  delimiter: string,
+  onBatch: (rows: string[][], bytesRead: number, totalBytes: number) => void | Promise<void>,
+  chunkBytes = 1024 * 1024
+): Promise<void> {
+  const totalBytes = file.size;
+  const parser = new StreamingCsvParser(delimiter);
+  let skippedHeader = false;
+  let offset = 0;
+
+  while (offset < totalBytes) {
+    const end = Math.min(totalBytes, offset + chunkBytes);
+    let text = await file.slice(offset, end).text();
+    if (offset === 0) {
+      text = text.replace(/^\uFEFF/, '');
+    }
+    offset = end;
+
+    const batch: string[][] = [];
+    parser.pushChunk(text, (values) => {
+      if (!skippedHeader) {
+        skippedHeader = true;
+        return;
+      }
+      batch.push(values);
+    });
+
+    if (offset >= totalBytes) {
+      parser.flush((values) => {
+        if (!skippedHeader) {
+          skippedHeader = true;
+          return;
+        }
+        batch.push(values);
+      });
+    }
+
+    if (batch.length > 0 || offset >= totalBytes) {
+      await onBatch(batch, offset, totalBytes);
+    }
+  }
+}
+
+/**
+ * RFC-4180 aware CSV/TSV/semicolon parser that returns ALL rows (no row cap)
+ * in a single pass without building a redundant intermediate matrix.
+ */
+export function parseCsvText(
+  text: string,
+  fileName = 'data.csv',
+  forcedDelimiter?: string
+): ParsedDataset {
+  const cleaned = text.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    throw new FriendlyFileError(
+      'This file looks empty. Please upload a CSV with a header row and at least two data rows.'
+    );
+  }
+
+  const firstLineEnd = cleaned.search(/\r?\n/);
+  const firstLine = firstLineEnd === -1 ? cleaned : cleaned.slice(0, firstLineEnd);
+  const delimiter = forcedDelimiter ?? detectDelimiter(firstLine);
+
+  const parser = new StreamingCsvParser(delimiter);
+  let headers: string[] | null = null;
+  const rows: RawRow[] = [];
+
+  const handleRow = (values: string[]) => {
+    if (!headers) {
+      headers = deduplicateHeaders(values);
+      return;
+    }
+    const obj: RawRow = {};
+    for (let c = 0; c < headers.length; c++) {
+      obj[headers[c]] = values[c] !== undefined ? values[c] : '';
+    }
+    rows.push(obj);
+  };
+
+  try {
+    parser.pushChunk(cleaned, handleRow);
+    parser.flush(handleRow);
+  } catch (err) {
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
+    throw err;
+  }
+
+  if (!headers || (headers as string[]).length === 0) {
+    throw new FriendlyFileError(
+      'We could not find column names in the first row. Make sure the first line lists your column headers.'
+    );
+  }
+
+  if (rows.length < 2) {
+    throw new FriendlyFileError(
+      'We found headers, but not enough data rows to analyse. Add at least two rows of data and try again.'
+    );
+  }
+
+  return {
+    fileName,
+    fileFormat: 'CSV',
+    columns: headers,
+    rows,
+  };
 }
 
 /**
@@ -241,18 +400,9 @@ export function parsePastedTableText(text: string): ParsedDataset {
   return parsed;
 }
 
-function deduplicateHeaders(raw: string[]): string[] {
-  const seen = new Map<string, number>();
-  return raw.map((h, idx) => {
-    const base = h.trim() || `column_${idx + 1}`;
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    return count === 0 ? base : `${base}_${count + 1}`;
-  });
-}
-
 /**
  * Parse JSON file content — supports array of objects or wrapper object containing an array (e.g. { data: [...] }).
+ * Returns ALL rows with zero sampling cap.
  */
 export function parseJsonText(text: string, fileName = 'data.json'): ParsedDataset {
   const cleaned = text.replace(/^\uFEFF/, '').trim();
@@ -265,7 +415,10 @@ export function parseJsonText(text: string, fileName = 'data.json'): ParsedDatas
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned);
-  } catch {
+  } catch (err) {
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
     throw new FriendlyFileError(
       'This JSON file has a formatting error (like a missing comma or bracket). Fix the JSON syntax and drop it again.'
     );
@@ -298,18 +451,14 @@ export function parseJsonText(text: string, fileName = 'data.json'): ParsedDatas
     );
   }
 
-  const { rows: chosenObjects, samplingInfo } = sampleRowsDeterministically(
-    validObjects,
-    MAX_ANALYSIS_ROWS
-  );
-
   const colSet = new Set<string>();
-  const flatRows: RawRow[] = [];
+  const flatRows: RawRow[] = new Array(validObjects.length);
 
-  for (const item of chosenObjects) {
-    const flat = flattenRecord(item);
-    Object.keys(flat).forEach((k) => colSet.add(k));
-    flatRows.push(flat);
+  for (let i = 0; i < validObjects.length; i++) {
+    const flat = flattenRecord(validObjects[i]);
+    const keys = Object.keys(flat);
+    for (let k = 0; k < keys.length; k++) colSet.add(keys[k]);
+    flatRows[i] = flat;
   }
 
   const columns = Array.from(colSet);
@@ -319,20 +468,20 @@ export function parseJsonText(text: string, fileName = 'data.json'): ParsedDatas
     );
   }
 
-  const normalizedRows = flatRows.map((row) => {
-    const out: RawRow = {};
-    for (const col of columns) {
-      out[col] = row[col] !== undefined ? row[col] : '';
+  // Normalize missing keys in place to avoid allocating a second array of objects
+  for (let i = 0; i < flatRows.length; i++) {
+    const row = flatRows[i];
+    for (let c = 0; c < columns.length; c++) {
+      const col = columns[c];
+      if (row[col] === undefined) row[col] = '';
     }
-    return out;
-  });
+  }
 
   return {
     fileName,
     fileFormat: 'JSON',
     columns,
-    rows: normalizedRows,
-    samplingInfo,
+    rows: flatRows,
   };
 }
 
@@ -352,7 +501,8 @@ function flattenRecord(obj: Record<string, unknown>, prefix = ''): RawRow {
 }
 
 /**
- * Parse XML file content into tabular rows. Works in both browser (DOMParser) and Node (regex fallback).
+ * Parse XML file content into tabular rows (ALL rows, no cap).
+ * Works in both browser (DOMParser) and Node (regex fallback).
  */
 export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset {
   const cleaned = text.replace(/^\uFEFF/, '').trim();
@@ -376,7 +526,6 @@ export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset
       throw new FriendlyFileError('This XML file does not contain a root element.');
     }
 
-    // Find repeating child elements (either direct children of root or grandchildren)
     let recordNodes = Array.from(root.children);
     if (recordNodes.length === 1 && recordNodes[0].children.length > 1) {
       recordNodes = Array.from(recordNodes[0].children);
@@ -388,22 +537,15 @@ export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset
       );
     }
 
-    const { rows: chosenNodes, samplingInfo } = sampleRowsDeterministically(
-      recordNodes,
-      MAX_ANALYSIS_ROWS
-    );
-
     const colSet = new Set<string>();
     const rawRows: RawRow[] = [];
 
-    for (const node of chosenNodes) {
+    for (const node of recordNodes) {
       const row: RawRow = {};
-      // Capture attributes too
       for (const attr of Array.from(node.attributes)) {
         colSet.add(attr.name);
         row[attr.name] = attr.value;
       }
-      // Capture child elements
       for (const child of Array.from(node.children)) {
         colSet.add(child.tagName);
         row[child.tagName] = (child.textContent ?? '').trim();
@@ -420,16 +562,19 @@ export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset
       );
     }
 
+    for (let i = 0; i < rawRows.length; i++) {
+      const r = rawRows[i];
+      for (let c = 0; c < columns.length; c++) {
+        const col = columns[c];
+        if (r[col] === undefined) r[col] = '';
+      }
+    }
+
     return {
       fileName,
       fileFormat: 'XML',
       columns,
-      rows: rawRows.map((r) => {
-        const out: RawRow = {};
-        for (const c of columns) out[c] = r[c] ?? '';
-        return out;
-      }),
-      samplingInfo,
+      rows: rawRows,
     };
   }
 
@@ -449,14 +594,9 @@ export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset
     );
   }
 
-  const { rows: chosenMatches, samplingInfo } = sampleRowsDeterministically(
-    recordMatches,
-    MAX_ANALYSIS_ROWS
-  );
-
   const colSet = new Set<string>();
   const rawRows: RawRow[] = [];
-  for (const m of chosenMatches) {
+  for (const m of recordMatches) {
     const body = m[2];
     const fields = [...body.matchAll(/<([a-zA-Z0-9_:-]+)[^>]*>([\s\S]*?)<\/\1>/g)];
     const row: RawRow = {};
@@ -474,16 +614,19 @@ export function parseXmlText(text: string, fileName = 'data.xml'): ParsedDataset
     );
   }
 
+  for (let i = 0; i < rawRows.length; i++) {
+    const r = rawRows[i];
+    for (let c = 0; c < columns.length; c++) {
+      const col = columns[c];
+      if (r[col] === undefined) r[col] = '';
+    }
+  }
+
   return {
     fileName,
     fileFormat: 'XML',
     columns,
-    rows: rawRows.map((r) => {
-      const out: RawRow = {};
-      for (const c of columns) out[c] = r[c] ?? '';
-      return out;
-    }),
-    samplingInfo,
+    rows: rawRows,
   };
 }
 
@@ -497,7 +640,7 @@ function decodeXmlEntities(str: string): string {
 }
 
 /**
- * Parse Excel (.xlsx / .xls) ArrayBuffer using SheetJS (lazy-loaded on demand).
+ * Parse Excel (.xlsx / .xls) ArrayBuffer using SheetJS (ALL rows, no cap).
  */
 export async function parseExcelBuffer(
   buffer: ArrayBuffer,
@@ -507,7 +650,10 @@ export async function parseExcelBuffer(
   let workbook: import('xlsx').WorkBook;
   try {
     workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
-  } catch {
+  } catch (err) {
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
     throw new FriendlyFileError(
       'We could not open this Excel file. Make sure it is a valid, unencrypted .xlsx spreadsheet and try again.'
     );
@@ -529,21 +675,16 @@ export async function parseExcelBuffer(
   }
 
   const headers = deduplicateHeaders(nonEmpty[0].map((v) => String(v ?? '').trim()));
-  const dataRows = nonEmpty.slice(1);
-  if (dataRows.length < 2) {
+  const dataCount = nonEmpty.length - 1;
+  if (dataCount < 2) {
     throw new FriendlyFileError(
       'The first sheet needs a header row and at least two rows of data to run the analysis.'
     );
   }
 
-  const { rows: chosenRows, samplingInfo } = sampleRowsDeterministically(
-    dataRows,
-    MAX_ANALYSIS_ROWS
-  );
-  const rows: RawRow[] = new Array(chosenRows.length);
-
-  for (let i = 0; i < chosenRows.length; i++) {
-    const rowArr = chosenRows[i];
+  const rows: RawRow[] = new Array(dataCount);
+  for (let i = 0; i < dataCount; i++) {
+    const rowArr = nonEmpty[i + 1];
     const obj: RawRow = {};
     for (let c = 0; c < headers.length; c++) {
       obj[headers[c]] = rowArr[c] !== undefined ? String(rowArr[c]).trim() : '';
@@ -556,12 +697,12 @@ export async function parseExcelBuffer(
     fileFormat: 'Excel',
     columns: headers,
     rows,
-    samplingInfo,
   };
 }
 
 /**
  * Main browser File entrypoint — auto-detects CSV, Excel, JSON, or XML.
+ * No artificial file-size or row caps; genuine browser memory failures surface the honest safety message.
  */
 export async function parseUploadedFile(file: File): Promise<ParsedDataset> {
   if (!file || file.size === 0) {
@@ -570,29 +711,30 @@ export async function parseUploadedFile(file: File): Promise<ParsedDataset> {
     );
   }
 
-  if (file.size > MAX_FILE_SIZE_BYTES) {
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-    throw new FriendlyFileError(
-      `This file is ${sizeMb} MB, which exceeds the ${MAX_FILE_SIZE_MB} MB browser limit. Split it into a smaller file under ${MAX_FILE_SIZE_MB} MB and try again.`
-    );
-  }
-
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
-    const buffer = await file.arrayBuffer();
-    return parseExcelBuffer(buffer, file.name);
-  }
-  if (lower.endsWith('.json')) {
-    const text = await file.text();
-    return parseJsonText(text, file.name);
-  }
-  if (lower.endsWith('.xml')) {
-    const text = await file.text();
-    return parseXmlText(text, file.name);
-  }
-  if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
-    const text = await file.text();
-    return parseCsvText(text, file.name);
+  try {
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+      const buffer = await file.arrayBuffer();
+      return await parseExcelBuffer(buffer, file.name);
+    }
+    if (lower.endsWith('.json')) {
+      const text = await file.text();
+      return parseJsonText(text, file.name);
+    }
+    if (lower.endsWith('.xml')) {
+      const text = await file.text();
+      return parseXmlText(text, file.name);
+    }
+    if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+      const text = await file.text();
+      return parseCsvText(text, file.name);
+    }
+  } catch (err) {
+    if (err instanceof FriendlyFileError) throw err;
+    if (isMemoryError(err)) {
+      throw new FriendlyFileError(MEMORY_SAFETY_ERROR_MESSAGE);
+    }
+    throw err;
   }
 
   throw new FriendlyFileError(

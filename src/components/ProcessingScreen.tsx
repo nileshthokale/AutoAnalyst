@@ -1,11 +1,14 @@
 import { motion } from 'motion/react';
+import { formatIndianNumber } from '../engine/formatters';
+import type { AnalysisProgress } from '../engine/types';
+import { LIVE_PROGRESS_ROW_THRESHOLD } from '../engine/uploadLimits';
 import { EDITORIAL_EASE, HeroBlock, HeroLines } from './MotionPrimitives';
 
 export const PROCESSING_STAGES = [
-  { id: 'convert', label: 'Converting file', detail: 'Parsing rows and building clean table structure' },
+  { id: 'convert', label: 'Converting file', detail: 'Parsing rows in chunks and building clean table structure' },
   { id: 'columns', label: 'Reading columns', detail: 'Classifying Discrete, Continuous, Nominal, Ordinal & Date types' },
   { id: 'clean', label: 'Cleaning data', detail: 'Removing duplicates, unifying dd/mm/yyyy dates & ₹ amounts' },
-  { id: 'calc', label: 'Calculating', detail: 'Computing totals, averages, period comparisons & health score' },
+  { id: 'calc', label: 'Calculating', detail: 'Computing exact full-file totals, averages, period comparisons & health score' },
   { id: 'patterns', label: 'Finding patterns', detail: 'Checking category dominance, group gaps, trends & spike days' },
   { id: 'insights', label: 'Writing insights', detail: 'Drafting plain-language manager answers and visual charts' },
 ] as const;
@@ -13,10 +16,30 @@ export const PROCESSING_STAGES = [
 interface ProcessingScreenProps {
   fileName: string;
   activeStageIndex: number; // 0 to 5
+  progress?: AnalysisProgress | null;
 }
 
-export function ProcessingScreen({ fileName, activeStageIndex }: ProcessingScreenProps) {
-  const progressPct = Math.min(100, Math.round(((activeStageIndex + 1) / PROCESSING_STAGES.length) * 100));
+export function ProcessingScreen({
+  fileName,
+  activeStageIndex,
+  progress = null,
+}: ProcessingScreenProps) {
+  const stageFallbackPct = Math.min(
+    100,
+    Math.round(((activeStageIndex + 1) / PROCESSING_STAGES.length) * 100)
+  );
+  const progressPct = progress ? Math.max(4, Math.min(100, progress.percent)) : stageFallbackPct;
+
+  const showLiveRowCount =
+    progress !== null &&
+    (progress.processedRows >= LIVE_PROGRESS_ROW_THRESHOLD ||
+      (progress.totalRows !== undefined && progress.totalRows >= LIVE_PROGRESS_ROW_THRESHOLD));
+
+  const liveRowLabel = showLiveRowCount && progress
+    ? progress.totalRows !== undefined && progress.totalRows >= progress.processedRows
+      ? `Analysing… ${formatIndianNumber(progress.processedRows)} of ${formatIndianNumber(progress.totalRows)} rows`
+      : `Analysing… ${formatIndianNumber(progress.processedRows)} rows`
+    : null;
 
   return (
     <main>
@@ -28,11 +51,23 @@ export function ProcessingScreen({ fileName, activeStageIndex }: ProcessingScree
             </HeroBlock>
 
             <div className="mt-4 sm:mt-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-4 sm:gap-6">
-              <HeroLines
-                lines={[fileName]}
-                className="type-section break-all sm:break-words max-w-[40rem]"
-                baseDelay={0.06}
-              />
+              <div className="min-w-0 max-w-[40rem]">
+                <HeroLines
+                  lines={[fileName]}
+                  className="type-section break-all sm:break-words"
+                  baseDelay={0.06}
+                />
+                {liveRowLabel && (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    data-testid="live-row-progress"
+                    className="mt-3 text-sm sm:text-base font-medium text-[var(--band-fg)] tabular-nums"
+                  >
+                    {liveRowLabel}
+                  </p>
+                )}
+              </div>
               <HeroBlock delay={0.14} y={12} className="shrink-0">
                 <span className="font-serif-display text-4xl sm:text-6xl text-[var(--band-display)] tabular-nums">
                   {progressPct}%
@@ -58,7 +93,7 @@ export function ProcessingScreen({ fileName, activeStageIndex }: ProcessingScree
                   }}
                   initial={{ width: '8%' }}
                   animate={{ width: `${progressPct}%` }}
-                  transition={{ duration: 0.45, ease: EDITORIAL_EASE }}
+                  transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
                 />
               </div>
             </HeroBlock>
@@ -91,7 +126,7 @@ export function ProcessingScreen({ fileName, activeStageIndex }: ProcessingScree
                           {stage.label}
                         </div>
                         <div className="text-sm sm:text-xs text-[var(--band-muted)] mt-1">
-                          {stage.detail}
+                          {isCurrent && progress?.phase ? progress.phase : stage.detail}
                         </div>
                       </div>
                     </div>

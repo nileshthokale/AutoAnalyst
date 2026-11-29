@@ -108,7 +108,7 @@ const TOOL_CONFIGS: Record<MiniToolId, ToolConfig> = {
       {
         num: '01',
         title: 'Paste or upload numeric data',
-        body: 'Drop a plain list of numbers, paste rows from a spreadsheet, or upload a CSV or Excel file up to 50 MB.',
+        body: 'Drop a plain list of numbers, paste rows from a spreadsheet, or upload a CSV or Excel file directly in your browser.',
       },
       {
         num: '02',

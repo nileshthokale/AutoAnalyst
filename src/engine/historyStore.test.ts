@@ -72,3 +72,33 @@ test('pruneHistoryEntries keeps at most 15 newest entries and removes the oldest
   assert.equal(kept[14].id, 'entry-5');
   assert.deepEqual(removedIds, ['entry-4', 'entry-3', 'entry-2', 'entry-1']);
 });
+
+test('buildHistoryEntry records full-file rowCount and mobile detailSampled metadata', () => {
+  const sample = buildSampleById('ecommerce');
+  const baseReport = runAutoAnalysis(sample, {});
+
+  const desktopEntry = buildHistoryEntry(baseReport, { savedAt: '2026-11-28T10:00:00.000Z' });
+  assert.equal(desktopEntry.detailSampled, false);
+  assert.equal(desktopEntry.detailSampledRows, undefined);
+
+  const mobileSampledReport = {
+    ...baseReport,
+    rowCountClean: 100_000,
+    detailSampling: {
+      totalRows: 100_000,
+      sampledRows: 30_000,
+      device: 'mobile' as const,
+    },
+  };
+  const mobileEntry = buildHistoryEntry(mobileSampledReport, {
+    savedAt: '2026-11-28T10:05:00.000Z',
+  });
+  assert.equal(mobileEntry.rowCount, 100_000);
+  assert.equal(mobileEntry.detailSampled, true);
+  assert.equal(mobileEntry.detailSampledRows, 30_000);
+
+  const mobileSummary = toHistorySummary(mobileEntry);
+  assert.equal(mobileSummary.rowCount, 100_000);
+  assert.equal(mobileSummary.detailSampled, true);
+  assert.equal(mobileSummary.detailSampledRows, 30_000);
+});

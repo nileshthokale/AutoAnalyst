@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { DashboardPreferences } from '../engine/dashboardPrefs';
+import { formatIndianNumber } from '../engine/formatters';
 import type { AnalysisReport } from '../engine/types';
+import { formatMobileSamplingNotice } from '../engine/uploadLimits';
 import { EDITORIAL_EASE, ScrollReveal } from './MotionPrimitives';
 
 interface DownloadsSectionProps {
@@ -143,6 +145,26 @@ export function DownloadsSection({
             and ZIP files.
           </p>
         </ScrollReveal>
+
+        {report.detailSampling && !exportsDisabledReason && (
+          <div
+            role="status"
+            data-testid="mobile-export-sampling-note"
+            className="mt-6 rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] px-5 py-4 text-sm text-[var(--band-fg)]"
+          >
+            <p className="font-medium tabular-nums">
+              {formatMobileSamplingNotice(
+                report.detailSampling.totalRows,
+                report.detailSampling.sampledRows
+              )}
+            </p>
+            <p className="mt-1 text-xs text-[var(--band-secondary)]">
+              Cleaned CSV and Excel exports on mobile contain the{' '}
+              {formatIndianNumber(report.detailSampling.sampledRows)} sampled detail rows. Open on a
+              computer to export all {formatIndianNumber(report.detailSampling.totalRows)} rows.
+            </p>
+          </div>
+        )}
 
         {exportsDisabledReason && (
           <div

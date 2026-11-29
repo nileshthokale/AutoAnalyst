@@ -215,6 +215,11 @@ export function HistoryPage({
                               Summary only
                             </span>
                           )}
+                          {entry.detailSampled && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[11px] font-medium text-[var(--band-secondary)] tabular-nums">
+                              Mobile detail: {formatIndianNumber(entry.detailSampledRows ?? 30_000)} sampled
+                            </span>
+                          )}
                         </div>
 
                         <h2 className="mt-2.5 font-serif-display text-2xl sm:text-3xl text-[var(--band-display)] leading-snug break-words group-hover:underline underline-offset-4">

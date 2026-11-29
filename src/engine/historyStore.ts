@@ -15,13 +15,15 @@ export interface HistoryEntrySummary {
   fileFormat: AnalysisReport['fileFormat'];
   industry: AnalysisReport['industry'];
   savedAt: string; // ISO timestamp
-  rowCount: number;
+  rowCount: number; // Always total full-file clean rows
   columnCount: number;
   healthScore: number;
   healthLabel: AnalysisReport['health']['label'];
   headline: string;
   isSample: boolean;
   summaryOnly: boolean;
+  detailSampled?: boolean;
+  detailSampledRows?: number;
 }
 
 export interface HistoryEntry extends HistoryEntrySummary {
@@ -31,10 +33,20 @@ export interface HistoryEntry extends HistoryEntrySummary {
 /**
  * Estimates serialized UTF-8 byte size of cleanedRows so large tables (> ~8 MB)
  * can be stored as summary-only without blowing browser storage quotas.
+ * For large row arrays (>10,000 rows), estimates from a slice to avoid allocating a giant JSON string.
  */
 export function estimateCleanedRowsByteSize(rows: CleanedRow[]): number {
   if (!rows || rows.length === 0) return 2;
   try {
+    if (rows.length > 10_000) {
+      const sampleCount = 250;
+      const sampleStr = JSON.stringify(rows.slice(0, sampleCount));
+      const sampleBytes =
+        typeof TextEncoder !== 'undefined'
+          ? new TextEncoder().encode(sampleStr).byteLength
+          : sampleStr.length * 2;
+      return Math.ceil((sampleBytes / sampleCount) * rows.length);
+    }
     const serialized = JSON.stringify(rows);
     if (typeof TextEncoder !== 'undefined') {
       return new TextEncoder().encode(serialized).byteLength;
@@ -87,6 +99,8 @@ export function buildHistoryEntry(
     headline: extractReportHeadline(report),
     isSample: report.fileFormat === 'Sample',
     summaryOnly,
+    detailSampled: Boolean(report.detailSampling),
+    detailSampledRows: report.detailSampling?.sampledRows,
     report: storedReport,
   };
 }
@@ -105,6 +119,8 @@ export function toHistorySummary(entry: HistoryEntry): HistoryEntrySummary {
     headline: entry.headline,
     isSample: entry.isSample,
     summaryOnly: entry.summaryOnly,
+    detailSampled: entry.detailSampled,
+    detailSampledRows: entry.detailSampledRows,
   };
 }
 

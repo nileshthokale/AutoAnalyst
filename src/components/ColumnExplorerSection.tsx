@@ -149,9 +149,11 @@ export function ColumnExplorerSection({
               <p className="text-sm sm:text-xs text-[var(--band-secondary)] tabular-nums">
                 {summaryOnly && report.cleanedRows.length === 0
                   ? `Saved as summary only (${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}) — re-upload the file to preview rows or export again.`
-                  : readOnly
-                    ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun} from saved device history.`
-                    : `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}. Click any column type below to override it.`}
+                  : report.detailSampling
+                    ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.cleanedRows.length)} sampled mobile rows (from ${formatIndianNumber(report.rowCountClean)} total ${report.entityNoun}).${readOnly ? '' : ' Click any column type below to override it.'}`
+                    : readOnly
+                      ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun} from saved device history.`
+                      : `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}. Click any column type below to override it.`}
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -363,7 +365,7 @@ export function ColumnExplorerSection({
                   </button>
                 )}
 
-                {hasMoreRows && (
+                {hasMoreRows && report.cleanedRows.length <= 500 && (
                   <button
                     type="button"
                     onClick={() => setVisibleRowCount(report.cleanedRows.length)}

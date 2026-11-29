@@ -79,6 +79,11 @@ export function HomeHistorySection({
                           Summary only
                         </span>
                       )}
+                      {entry.detailSampled && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[11px] text-[var(--band-secondary)] tabular-nums">
+                          Mobile detail sampled
+                        </span>
+                      )}
                     </div>
                     <span className="text-xs font-medium tabular-nums text-[var(--band-fg)] shrink-0">
                       {entry.healthScore}/100

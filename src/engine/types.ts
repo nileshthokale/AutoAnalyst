@@ -34,9 +34,53 @@ export type RawRow = Record<string, unknown>;
 export type CleanedCell = string | number | boolean | null;
 export type CleanedRow = Record<string, CleanedCell>;
 
-export interface SamplingInfo {
+export interface DetailSamplingInfo {
   totalRows: number;
   sampledRows: number;
+  device: 'mobile';
+}
+
+export interface AnalysisProgress {
+  stageIndex: number; // 0..5
+  phase: string;
+  processedRows: number;
+  totalRows?: number;
+  percent: number; // 0..100
+}
+
+export interface Layer1CategoryTotal {
+  value: string;
+  count: number;
+  pct: number;
+  totalsByMeasure?: Record<string, number>;
+}
+
+export interface Layer1ColumnStats {
+  name: string;
+  validCount: number;
+  missingCount: number;
+  missingPct: number;
+  numericCount: number;
+  sum?: number;
+  mean?: number;
+  min?: number;
+  max?: number;
+  stdDev?: number;
+  minDate?: string;
+  maxDate?: string;
+  uniqueCount?: number;
+  topCategories?: Layer1CategoryTotal[];
+}
+
+export interface Layer1Summary {
+  rawRowCount: number;
+  cleanRowCount: number;
+  summaryRowsRemoved: number;
+  duplicateRowsRemoved: number;
+  brokenValuesFixed: number;
+  missingCellsTotal: number;
+  totalCells: number;
+  columns: Record<string, Layer1ColumnStats>;
 }
 
 export interface ParsedDataset {
@@ -44,7 +88,6 @@ export interface ParsedDataset {
   fileFormat: 'CSV' | 'Excel' | 'JSON' | 'XML' | 'Sample';
   columns: string[];
   rows: RawRow[];
-  samplingInfo?: SamplingInfo;
 }
 
 export interface ColumnProfile {
@@ -231,6 +274,8 @@ export interface ChartSpec {
 export interface PrimaryMetricSummary {
   label: string;
   formattedValue: string;
+  exactValue?: number;
+  formattedExactValue?: string;
   sublabel: string;
 }
 
@@ -276,7 +321,9 @@ export interface AnalysisReport {
   industryConfidence: number;
   rowCountRaw: number;
   rowCountClean: number;
-  samplingInfo?: SamplingInfo;
+  detailRowCount?: number;
+  detailSampling?: DetailSamplingInfo;
+  layer1?: Layer1Summary;
   columnCount: number;
   dateRangeLabel: string | null;
   entityNoun: string; // e.g., "orders", "transactions", "records"

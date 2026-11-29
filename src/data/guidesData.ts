@@ -130,7 +130,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
       {
         question: 'How large a CSV file can I analyze online in AutoAnalyst?',
         answer:
-          'You can upload files up to 50 MB directly in the browser. Files over 15,000 rows are evenly sampled across the full file so timelines, category shares, and distributions stay fast and representative.',
+          'On desktop and laptop browsers, AutoAnalyst analyses the full file with no row cap — computing exact totals, charts, correlations, anomalies, and cleaned exports from every row (limited only by your device memory). On phones and tablets, headline totals always come from the full file, while charts and detail use all rows up to 30,000 and a clearly labelled evenly spread sample above 30,000 rows.',
       },
       {
         question: 'Does AutoAnalyst upload my CSV file to a server or an AI model?',

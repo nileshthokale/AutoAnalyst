@@ -27,8 +27,20 @@ import {
 import type { PublicPageRoute } from './engine/routes';
 import { SAMPLE_CATALOG } from './engine/sampleCatalog';
 import type { SampleDatasetMeta } from './engine/sampleCatalog';
-import type { AnalysisReport, ColumnType, ParsedDataset, UserProfile } from './engine/types';
-import { FriendlyFileError } from './engine/uploadLimits';
+import type { CleaningContext } from './engine/analyzer';
+import type {
+  AnalysisProgress,
+  AnalysisReport,
+  ColumnType,
+  ParsedDataset,
+  UserProfile,
+} from './engine/types';
+import {
+  FriendlyFileError,
+  isMemoryError,
+  LIVE_PROGRESS_ROW_THRESHOLD,
+  MEMORY_SAFETY_ERROR_MESSAGE,
+} from './engine/uploadLimits';
 import type { HistoryViewMeta } from './components/ReportView';
 
 // Lazy-loaded heavy routes & dashboard components (not included in initial landing bundle)
@@ -247,7 +259,7 @@ export default function App() {
     return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
-  const [dataset, setDataset] = useState<ParsedDataset | null>(null);
+  const [cleaningContext, setCleaningContext] = useState<CleaningContext | null>(null);
   const [overrides, setOverrides] = useState<Record<string, ColumnType | 'SKIP'>>({});
   const [report, setReport] = useState<AnalysisReport | null>(null);
   const [activeHistoryMeta, setActiveHistoryMeta] = useState<HistoryViewMeta | null>(null);
@@ -255,13 +267,14 @@ export default function App() {
   const [historyLoading, setHistoryLoading] = useState<boolean>(true);
   const [processingFileName, setProcessingFileName] = useState('');
   const [processingStage, setProcessingStage] = useState(0);
+  const [processingProgress, setProcessingProgress] = useState<AnalysisProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const processingTimerRef = useRef<number | null>(null);
   const themeTransitionTimerRef = useRef<number | null>(null);
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
   const loginReturnRef = useRef<LoginReturnTarget | null>(loadLoginReturnTarget());
-  const analyzerRef = useRef<typeof import('./engine/analyzer')['runAutoAnalysis'] | null>(null);
+  const analyzerModuleRef = useRef<typeof import('./engine/analyzer') | null>(null);
 
   const refreshHistory = useCallback(async () => {
     const items = await listHistorySummaries();
@@ -273,12 +286,11 @@ export default function App() {
     void refreshHistory();
   }, [refreshHistory]);
 
-  const loadAnalyzer = useCallback(async () => {
-    if (!analyzerRef.current) {
-      const mod = await import('./engine/analyzer');
-      analyzerRef.current = mod.runAutoAnalysis;
+  const loadAnalyzerModule = useCallback(async () => {
+    if (!analyzerModuleRef.current) {
+      analyzerModuleRef.current = await import('./engine/analyzer');
     }
-    return analyzerRef.current;
+    return analyzerModuleRef.current;
   }, []);
 
   const handlePreloaderComplete = useCallback(() => {
@@ -508,7 +520,7 @@ export default function App() {
   const isLiveGuest = !isLocalMode && (!verifiedUser || verifiedUser.mode === 'local');
   const isGuestSampleActive =
     isLiveGuest &&
-    (dataset?.fileFormat === 'Sample' ||
+    (cleaningContext?.fileFormat === 'Sample' ||
       report?.fileFormat === 'Sample' ||
       activeHistoryMeta !== null);
 
@@ -522,7 +534,7 @@ export default function App() {
       }
       const allowedGuestStep =
         (step === 'processing' || step === 'dashboard') &&
-        (dataset?.fileFormat === 'Sample' ||
+        (cleaningContext?.fileFormat === 'Sample' ||
           report?.fileFormat === 'Sample' ||
           activeHistoryMeta !== null);
       if (
@@ -537,7 +549,7 @@ export default function App() {
         setActiveNav('home');
       }
     }
-  }, [user, verifiedUser, step, dataset, report, activeHistoryMeta]);
+  }, [user, verifiedUser, step, cleaningContext, report, activeHistoryMeta]);
 
   const toggleTheme = () => {
     const root = document.documentElement;
@@ -710,7 +722,7 @@ export default function App() {
     saveLoginReturnTarget(null);
     setSessionVerified(false);
     setUser(null);
-    setDataset(null);
+    setCleaningContext(null);
     setOverrides({});
     setReport(null);
     setActiveHistoryMeta(null);
@@ -839,6 +851,54 @@ export default function App() {
     }
   };
 
+  const finishAnalysisTransition = async (
+    computedReport: AnalysisReport,
+    context: CleaningContext,
+    reportChunkPromise: Promise<unknown>,
+    skipDwellAnimation: boolean
+  ) => {
+    setCleaningContext(context);
+
+    // Automatically persist completed analysis to device-only IndexedDB history (signed-in, guest-sample, and local modes)
+    void saveAnalysisToHistory(computedReport).then(() => {
+      void refreshHistory();
+    });
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced || skipDwellAnimation) {
+      await reportChunkPromise;
+      setProcessingProgress(null);
+      setReport(computedReport);
+      setStep('dashboard');
+      setActiveNav('dashboard');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+
+    const totalStages = PROCESSING_STAGE_COUNT;
+    let stage = 0;
+    const stepDelay = 650; // Minimum readable dwell time per stage (~3.9s across all 6 stages)
+
+    processingTimerRef.current = window.setInterval(() => {
+      stage += 1;
+      if (stage < totalStages) {
+        setProcessingStage(stage);
+      } else {
+        clearProcessingTimer();
+        reportChunkPromise.finally(() => {
+          setProcessingProgress(null);
+          setReport(computedReport);
+          setStep('dashboard');
+          setActiveNav('dashboard');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+    }, stepDelay);
+  };
+
   const runAnalysisPipeline = async (parsed: ParsedDataset) => {
     // On live site before sign-in, ONLY the 3 built-in Sample datasets may run; own files & pasted tables stay gated
     if (isLiveGuest && parsed.fileFormat !== 'Sample') {
@@ -857,72 +917,51 @@ export default function App() {
     pendingScrollIdRef.current = null;
     setUploadError(null);
     setActiveHistoryMeta(null);
-    setDataset(parsed);
+    setCleaningContext(null);
     setOverrides({});
     setProcessingFileName(parsed.fileName);
     setProcessingStage(0);
+    setProcessingProgress(null);
     setStep('processing');
     window.scrollTo({ top: 0, behavior: 'auto' });
 
     // Preload ReportView chunk in parallel while the analysis engine computes
     const reportChunkPromise = import('./components/ReportView');
 
+    const isLarge = parsed.rows.length >= LIVE_PROGRESS_ROW_THRESHOLD;
+
     let computedReport: AnalysisReport;
+    let context: CleaningContext;
     try {
-      const runAutoAnalysis = await loadAnalyzer();
-      computedReport = runAutoAnalysis(parsed, {});
+      const mod = await loadAnalyzerModule();
+      const result = await mod.analyzeDatasetAsync(parsed, {}, {
+        onProgress: (progress) => {
+          if (isLarge) {
+            setProcessingStage(progress.stageIndex);
+            setProcessingProgress(progress);
+          }
+        },
+      });
+      computedReport = result.report;
+      context = result.context;
     } catch (err) {
       let msg: string;
       if (err instanceof FriendlyFileError) {
         msg = err.message;
-      } else if (err instanceof RangeError) {
-        msg =
-          'This file is too large for your browser memory to process at once. Split it into a smaller file and try again.';
+      } else if (isMemoryError(err)) {
+        msg = MEMORY_SAFETY_ERROR_MESSAGE;
       } else {
         msg =
           'We ran into an unexpected problem while analysing this file. It may be corrupted or use an unsupported layout.';
       }
+      setProcessingProgress(null);
       setUploadError(msg);
       setStep('upload');
       setActiveNav('analyse');
       return;
     }
 
-    // Automatically persist completed analysis to device-only IndexedDB history (signed-in, guest-sample, and local modes)
-    void saveAnalysisToHistory(computedReport).then(() => {
-      void refreshHistory();
-    });
-
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReduced) {
-      await reportChunkPromise;
-      setReport(computedReport);
-      setStep('dashboard');
-      setActiveNav('dashboard');
-      return;
-    }
-
-    const totalStages = PROCESSING_STAGE_COUNT;
-    let stage = 0;
-    const stepDelay = 650; // Minimum readable dwell time per stage (~3.9s across all 6 stages)
-
-    processingTimerRef.current = window.setInterval(() => {
-      stage += 1;
-      if (stage < totalStages) {
-        setProcessingStage(stage);
-      } else {
-        clearProcessingTimer();
-        reportChunkPromise.finally(() => {
-          setReport(computedReport);
-          setStep('dashboard');
-          setActiveNav('dashboard');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
-      }
-    }, stepDelay);
+    await finishAnalysisTransition(computedReport, context, reportChunkPromise, isLarge);
   };
 
   const handleOpenHistoryEntry = async (id: string) => {
@@ -939,7 +978,7 @@ export default function App() {
     clearGatedToast();
     pendingScrollIdRef.current = null;
     setUploadError(null);
-    setDataset(null);
+    setCleaningContext(null);
     setOverrides({});
     setReport(entry.report);
     setActiveHistoryMeta({
@@ -975,23 +1014,61 @@ export default function App() {
       });
       return;
     }
+
+    clearProcessingTimer();
+    pendingScrollIdRef.current = null;
     setUploadError(null);
+    setActiveHistoryMeta(null);
+    setCleaningContext(null);
+    setOverrides({});
+    setProcessingFileName(file.name);
+    setProcessingStage(0);
+    setProcessingProgress({
+      stageIndex: 0,
+      phase: 'Reading file in chunks',
+      processedRows: 0,
+      percent: 4,
+    });
+    setStep('processing');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    const reportChunkPromise = import('./components/ReportView');
+    let sawLargeRowCount = false;
+
     try {
-      const { parseUploadedFile } = await import('./engine/parsers');
-      const parsed = await parseUploadedFile(file);
-      await runAnalysisPipeline(parsed);
+      const mod = await loadAnalyzerModule();
+      const { report: computedReport, context } = await mod.analyzeUploadedFile(file, {
+        onProgress: (progress) => {
+          if (
+            progress.processedRows >= LIVE_PROGRESS_ROW_THRESHOLD ||
+            (progress.totalRows !== undefined && progress.totalRows >= LIVE_PROGRESS_ROW_THRESHOLD)
+          ) {
+            sawLargeRowCount = true;
+          }
+          setProcessingStage(progress.stageIndex);
+          setProcessingProgress(progress);
+        },
+      });
+      await finishAnalysisTransition(
+        computedReport,
+        context,
+        reportChunkPromise,
+        sawLargeRowCount || computedReport.rowCountRaw >= LIVE_PROGRESS_ROW_THRESHOLD
+      );
     } catch (err) {
       let message: string;
       if (err instanceof FriendlyFileError) {
         message = err.message;
-      } else if (err instanceof RangeError) {
-        message =
-          'This file is too large for your browser memory to process at once. Split it into a smaller file under 50 MB and try again.';
+      } else if (isMemoryError(err)) {
+        message = MEMORY_SAFETY_ERROR_MESSAGE;
       } else {
         message =
           'We could not open this file — it may be corrupted, password-protected, or not a valid CSV, Excel (.xlsx), JSON, or XML file.';
       }
+      setProcessingProgress(null);
       setUploadError(message);
+      setStep('upload');
+      setActiveNav('analyse');
     }
   };
 
@@ -1016,6 +1093,8 @@ export default function App() {
     } catch (err) {
       if (err instanceof FriendlyFileError) {
         setUploadError(err.message);
+      } else if (isMemoryError(err)) {
+        setUploadError(MEMORY_SAFETY_ERROR_MESSAGE);
       } else {
         setUploadError(
           'We could not read the pasted text. Copy a table with headers and at least two rows of data from Excel, Google Sheets, or CSV text.'
@@ -1036,11 +1115,15 @@ export default function App() {
   };
 
   const handleOverrideColumn = async (colName: string, newType: ColumnType | 'SKIP') => {
-    if (!dataset) return;
+    if (!cleaningContext || !report) return;
     const nextOverrides = { ...overrides, [colName]: newType };
     setOverrides(nextOverrides);
-    const runAutoAnalysis = await loadAnalyzer();
-    const updatedReport = runAutoAnalysis(dataset, nextOverrides);
+    const mod = await loadAnalyzerModule();
+    const updatedReport = mod.rebuildReportWithOverrides(
+      report.cleanedRows,
+      cleaningContext,
+      nextOverrides
+    );
     setReport(updatedReport);
     void saveAnalysisToHistory(updatedReport).then(() => {
       void refreshHistory();
@@ -1048,10 +1131,10 @@ export default function App() {
   };
 
   const handleResetOverrides = async () => {
-    if (!dataset) return;
+    if (!cleaningContext || !report) return;
     setOverrides({});
-    const runAutoAnalysis = await loadAnalyzer();
-    const updatedReport = runAutoAnalysis(dataset, {});
+    const mod = await loadAnalyzerModule();
+    const updatedReport = mod.rebuildReportWithOverrides(report.cleanedRows, cleaningContext, {});
     setReport(updatedReport);
     void saveAnalysisToHistory(updatedReport).then(() => {
       void refreshHistory();
@@ -1266,6 +1349,7 @@ export default function App() {
                   <ProcessingScreen
                     fileName={processingFileName}
                     activeStageIndex={processingStage}
+                    progress={processingProgress}
                   />
                 </Suspense>
               )}

@@ -10,6 +10,7 @@ import type {
 import { formatIndianNumber, formatMeasure, formatPercent } from '../engine/formatters';
 import { ALL_COLUMN_TYPES } from '../engine/types';
 import type { AnalysisReport, ChartSpec, ColumnType } from '../engine/types';
+import { formatMobileSamplingNotice } from '../engine/uploadLimits';
 import { DashboardToolbar } from './DashboardToolbar';
 import { DownloadsSection } from './DownloadsSection';
 import { InteractiveChartCard } from './InteractiveChartsSection';
@@ -786,13 +787,15 @@ export function CompactDashboardView({
                   >
                     Show 30 more rows
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewLimit(report.cleanedRows.length)}
-                    className="text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
-                  >
-                    Show all {formatIndianNumber(report.cleanedRows.length)}
-                  </button>
+                  {report.cleanedRows.length <= 500 && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewLimit(report.cleanedRows.length)}
+                      className="text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
+                    >
+                      Show all {formatIndianNumber(report.cleanedRows.length)}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -857,6 +860,17 @@ export function PresentDashboardView({
       title: report.fileName,
       render: () => (
         <div className="space-y-8 md:space-y-10">
+          {report.detailSampling && (
+            <div
+              role="status"
+              className="rounded-[14px] bg-[#181820] border border-[#F7F3EA]/20 px-5 py-3 text-xs sm:text-sm text-[#F7F3EA]/90 tabular-nums"
+            >
+              {formatMobileSamplingNotice(
+                report.detailSampling.totalRows,
+                report.detailSampling.sampledRows
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
             <div className="rounded-[20px] bg-[#181820] border border-[#F7F3EA]/14 p-5 sm:p-7">
               <div className="meta-key text-[#9E9990]">
@@ -865,8 +879,11 @@ export function PresentDashboardView({
               <div className="mt-3 text-2xl sm:text-4xl xl:text-5xl font-light text-[#F7F3EA] tabular-nums">
                 {report.primaryMetric ? report.primaryMetric.formattedValue : '—'}
               </div>
-              <div className="mt-2 text-xs text-[#A4A096]">
-                {report.primaryMetric?.sublabel ?? 'Parsed measure'}
+              <div className="mt-2 text-xs text-[#A4A096] tabular-nums">
+                {report.primaryMetric?.formattedExactValue &&
+                report.primaryMetric.formattedExactValue !== report.primaryMetric.formattedValue
+                  ? `Exact ${report.primaryMetric.formattedExactValue} · ${report.primaryMetric.sublabel}`
+                  : (report.primaryMetric?.sublabel ?? 'Parsed measure')}
               </div>
             </div>
 

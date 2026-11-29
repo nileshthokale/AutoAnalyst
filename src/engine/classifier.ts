@@ -1,4 +1,9 @@
-import { computeNumericStats, parseDateText, parseNumericText } from './cleaner';
+import {
+  computeNumericStats,
+  extractFastIsoDate,
+  parseDateText,
+  parseNumericText,
+} from './cleaner';
 import type { CleaningResult } from './cleaner';
 import { formatDateRange, humanizeColumnName } from './formatters';
 import type { CleanedRow, ColumnProfile, ColumnType } from './types';
@@ -88,37 +93,126 @@ function isLikelyRatingColumnName(name: string): boolean {
 
 /**
  * Automatically classify all columns in a cleaned dataset.
- * Respects user manual overrides when provided.
+ * - Uses Layer 2 detail rows for distribution/quartiles/outliers & classification heuristics.
+ * - Overlays exact Layer 1 full-file aggregates (row counts, missing counts, sum/mean/min/max/stdDev,
+ *   date range, top category counts) so headline totals are ALWAYS exact across the full file on every device.
+ * - Respects user manual overrides when provided.
  */
 export function classifyColumns(
   columns: string[],
   cleaningResult: CleaningResult,
   overrides: Record<string, ColumnType | 'SKIP'> = {}
 ): ColumnProfile[] {
-  const { cleanedRows, columnMeta } = cleaningResult;
+  const { cleanedRows, columnMeta, layer1, detailSampling } = cleaningResult;
   const rowCount = cleanedRows.length;
 
   return columns.map((colName) => {
     const meta = columnMeta[colName];
+    const l1Col = layer1?.columns?.[colName];
     const override = overrides[colName];
 
-    const nonNullValues: { rowIdx: number; raw: string | number | boolean }[] = [];
+    // Single pass over detail rows for this column
+    const numEntries: { rowIdx: number; val: number }[] = [];
+    const freqMap = new Map<string, number>();
+    let validCount = 0;
+    let dateCount = 0;
+    let allIntegers = true;
+    let minNum = Infinity;
+    let maxNum = -Infinity;
+    let minIsoDate: string | null = null;
+    let maxIsoDate: string | null = null;
+    let totalStrLen = 0;
+    let totalWords = 0;
+    let gibberishCount = 0;
+
+    const isNumberMode = meta.mode === 'number' && !meta.isCodePhoneOrYear;
+    const isDateMode = meta.mode === 'date' && !meta.isCodePhoneOrYear;
+
     for (let i = 0; i < rowCount; i++) {
       const v = cleanedRows[i][colName];
-      if (v !== null && v !== undefined && String(v).trim() !== '') {
-        nonNullValues.push({ rowIdx: i, raw: v });
+      if (v === null || v === undefined) continue;
+
+      if (typeof v === 'number') {
+        if (!Number.isFinite(v)) continue;
+        validCount++;
+        const s = String(v);
+        freqMap.set(s, (freqMap.get(s) ?? 0) + 1);
+        if (!meta.isCodePhoneOrYear) {
+          numEntries.push({ rowIdx: i, val: v });
+          if (v < minNum) minNum = v;
+          if (v > maxNum) maxNum = v;
+          if (allIntegers && !Number.isInteger(v)) allIntegers = false;
+        }
+        continue;
+      }
+
+      const s = typeof v === 'string' ? v.trim() : String(v).trim();
+      if (s === '') continue;
+      validCount++;
+      freqMap.set(s, (freqMap.get(s) ?? 0) + 1);
+
+      if (isDateMode) {
+        const iso = extractFastIsoDate(s) ?? parseDateText(s, true)?.isoDate ?? null;
+        if (iso) {
+          dateCount++;
+          if (minIsoDate === null || iso < minIsoDate) minIsoDate = iso;
+          if (maxIsoDate === null || iso > maxIsoDate) maxIsoDate = iso;
+        }
+        continue;
+      }
+
+      if (!isNumberMode) {
+        // Fast check for dates only when string looks remotely date-like (contains digit)
+        if (s.length >= 6 && s.length <= 40 && /\d/.test(s)) {
+          const iso = extractFastIsoDate(s) ?? parseDateText(s, true)?.isoDate ?? null;
+          if (iso) {
+            dateCount++;
+            if (minIsoDate === null || iso < minIsoDate) minIsoDate = iso;
+            if (maxIsoDate === null || iso > maxIsoDate) maxIsoDate = iso;
+          }
+        }
+      }
+
+      if (!meta.isCodePhoneOrYear) {
+        const p = parseNumericText(s);
+        if (p) {
+          numEntries.push({ rowIdx: i, val: p.value });
+          if (p.value < minNum) minNum = p.value;
+          if (p.value > maxNum) maxNum = p.value;
+          if (allIntegers && !Number.isInteger(p.value)) allIntegers = false;
+        }
+      }
+
+      totalStrLen += s.length;
+      // Count words cheaply without allocating split arrays on huge columns
+      let words = 1;
+      let inSpace = false;
+      for (let k = 0; k < s.length; k++) {
+        const ch = s.charCodeAt(k);
+        const isWs = ch === 32 || ch === 9 || ch === 10 || ch === 13;
+        if (isWs) {
+          if (!inSpace) {
+            words++;
+            inSpace = true;
+          }
+        } else {
+          inSpace = false;
+        }
+      }
+      totalWords += words;
+      if (/^[^a-zA-Z0-9\s]+$/.test(s) || /^[a-z0-9]{12,}$/i.test(s)) {
+        gibberishCount++;
       }
     }
 
-    const validCount = nonNullValues.length;
-    const missingCount = rowCount - validCount;
-    const missingPct = rowCount > 0 ? (missingCount / rowCount) * 100 : 0;
+    const detailMissingCount = rowCount - validCount;
+    const detailMissingPct = rowCount > 0 ? (detailMissingCount / rowCount) * 100 : 0;
 
-    const strValues = nonNullValues.map((x) => String(x.raw).trim());
-    const freqMap = new Map<string, number>();
-    for (const s of strValues) {
-      freqMap.set(s, (freqMap.get(s) ?? 0) + 1);
-    }
+    // Layer 1 full-file exact counts (identical to detail on desktop; exact full-file on mobile)
+    const fullValidCount = l1Col ? l1Col.validCount : validCount;
+    const fullMissingCount = l1Col ? l1Col.missingCount : detailMissingCount;
+    const fullMissingPct = l1Col ? l1Col.missingPct : detailMissingPct;
+
     const uniqueValues = Array.from(freqMap.keys());
     const uniqueCount = uniqueValues.length;
     const uniquenessRatio = validCount > 0 ? uniqueCount / validCount : 0;
@@ -135,27 +229,17 @@ export function classifyColumns(
       skipped = true;
       skipReason = `Skipped ${colName} — column is completely blank`;
     } else {
-      // Check Date/Time
-      const dateVals = strValues.filter((s) => parseDateText(s, true) !== null);
-      const dateRatio = dateVals.length / validCount;
-
-      // Check Numbers
-      const numEntries: { rowIdx: number; val: number }[] = [];
-      for (const item of nonNullValues) {
-        if (typeof item.raw === 'number' && Number.isFinite(item.raw)) {
-          numEntries.push({ rowIdx: item.rowIdx, val: item.raw });
-        } else if (!meta.isCodePhoneOrYear) {
-          const p = parseNumericText(item.raw);
-          if (p) numEntries.push({ rowIdx: item.rowIdx, val: p.value });
-        }
-      }
+      const dateRatio = dateCount / validCount;
       const numRatio = numEntries.length / validCount;
 
       // Check Boolean (ONLY true two-state values — never text category columns like UPI/Card)
-      const sortedLowerPair = uniqueValues
-        .map((v) => v.toLowerCase())
-        .sort()
-        .join('|');
+      const sortedLowerPair =
+        uniqueCount === 2
+          ? uniqueValues
+              .map((v) => v.toLowerCase())
+              .sort()
+              .join('|')
+          : '';
       const isCategoryNamedCol =
         /(?:payment|mode|method|channel|category|city|region|branch|dept|department|gender|sex|diet|cuisine|brand|source|medium|type)$/i.test(
           colName.trim()
@@ -168,17 +252,9 @@ export function classifyColumns(
       // Check Ordinal known strings
       const matchedOrdinalScale = detectOrdinalScale(uniqueValues, colName);
 
-      // Check rating stored as 1-5 numbers (use loop instead of spread to handle large datasets safely)
-      const allIntegers =
-        numEntries.length === validCount && numEntries.every((x) => Number.isInteger(x.val));
-      let minNum = numEntries.length > 0 ? numEntries[0].val : 0;
-      let maxNum = numEntries.length > 0 ? numEntries[0].val : 0;
-      for (let idx = 1; idx < numEntries.length; idx++) {
-        const v = numEntries[idx].val;
-        if (v < minNum) minNum = v;
-        if (v > maxNum) maxNum = v;
-      }
+      // Check rating stored as 1-5 numbers
       const isOneToFiveRating =
+        numEntries.length === validCount &&
         allIntegers &&
         minNum >= 1 &&
         maxNum <= 5 &&
@@ -217,7 +293,7 @@ export function classifyColumns(
         ordinalOrder = matchedOrdinalScale;
         confidence = 94;
       } else if (numRatio >= 0.8 || (meta.hasCurrency && numRatio >= 0.65)) {
-        const hasDecimals = numEntries.some((x) => !Number.isInteger(x.val));
+        const hasDecimals = !allIntegers;
         if (meta.hasCurrency || meta.hasPercent || hasDecimals || uniqueCount > 25) {
           detectedType = 'Continuous';
           confidence = meta.hasCurrency || meta.hasPercent ? 97 : 92;
@@ -227,20 +303,14 @@ export function classifyColumns(
         }
       } else {
         // Textual columns: Nominal vs Free Text vs Ambiguous/Low-confidence
-        const avgLen =
-          strValues.reduce((sum, s) => sum + s.length, 0) / Math.max(1, strValues.length);
-        const avgWords =
-          strValues.reduce((sum, s) => sum + s.split(/\s+/).length, 0) /
-          Math.max(1, strValues.length);
+        const avgLen = totalStrLen / Math.max(1, validCount);
+        const avgWords = totalWords / Math.max(1, validCount);
 
-        // Check for mixed chaotic/mystery column (e.g. col_7 with random numbers + text + symbols)
         const mixedTypesScore = numRatio > 0.25 && numRatio < 0.75;
         const genericColName = /^(?:col|column|field|var|attr|unknown|misc|x|f)_?\d*$/i.test(
           colName.trim()
         );
-        const gibberishRatio =
-          strValues.filter((s) => /^[^a-zA-Z0-9\s]+$/.test(s) || /^[a-z0-9]{12,}$/i.test(s)).length /
-          validCount;
+        const gibberishRatio = gibberishCount / validCount;
 
         if ((mixedTypesScore && genericColName) || mixedTypesScore || gibberishRatio > 0.45) {
           detectedType = 'Free Text';
@@ -287,7 +357,6 @@ export function classifyColumns(
       }
     }
 
-    // Compute profile statistics according to finalType
     const profile: ColumnProfile = {
       name: colName,
       label: humanizeColumnName(colName),
@@ -306,10 +375,11 @@ export function classifyColumns(
         (finalType === 'Continuous' || finalType === 'Discrete'),
       isYearOrCode: meta.isCodePhoneOrYear,
       ordinalOrder,
-      missingCount,
-      missingPct,
-      uniqueCount,
-      validCount,
+      missingCount: fullMissingCount,
+      missingPct: fullMissingPct,
+      uniqueCount:
+        detailSampling && l1Col?.uniqueCount !== undefined ? l1Col.uniqueCount : uniqueCount,
+      validCount: fullValidCount,
       outlierCount: 0,
       outlierIndices: [],
     };
@@ -320,15 +390,21 @@ export function classifyColumns(
       finalType === 'Discrete' ||
       finalType === 'Ordinal'
     ) {
-      const nums: { rowIdx: number; val: number }[] = [];
-      for (const item of nonNullValues) {
-        if (typeof item.raw === 'number' && Number.isFinite(item.raw)) {
-          nums.push({ rowIdx: item.rowIdx, val: item.raw });
-        } else {
-          const p = parseNumericText(item.raw);
-          if (p) nums.push({ rowIdx: item.rowIdx, val: p.value });
+      // If meta.isCodePhoneOrYear was true (so numEntries wasn't populated) and user overrode to numeric, parse now
+      let nums = numEntries;
+      if (meta.isCodePhoneOrYear) {
+        nums = [];
+        for (let i = 0; i < rowCount; i++) {
+          const v = cleanedRows[i][colName];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            nums.push({ rowIdx: i, val: v });
+          } else if (v !== null && v !== undefined) {
+            const p = parseNumericText(v);
+            if (p) nums.push({ rowIdx: i, val: p.value });
+          }
         }
       }
+
       if (nums.length >= Math.max(2, validCount * 0.7)) {
         const stats = computeNumericStats(nums);
         if (stats) {
@@ -346,6 +422,17 @@ export function classifyColumns(
           }
         }
       }
+
+      // Layer 1 exact full-file headline numeric totals (always exact on every device, including mobile >30k)
+      if (l1Col && l1Col.numericCount > 0 && l1Col.sum !== undefined) {
+        profile.sum = l1Col.sum;
+        profile.mean = l1Col.mean;
+        profile.min = l1Col.min;
+        profile.max = l1Col.max;
+        if (l1Col.stdDev !== undefined) {
+          profile.stdDev = l1Col.stdDev;
+        }
+      }
     }
 
     // Top values for categorical/ordinal/boolean/discrete
@@ -355,34 +442,48 @@ export function classifyColumns(
       finalType === 'Boolean' ||
       finalType === 'Discrete'
     ) {
-      const totalDenom = Math.max(1, rowCount);
-      const entries = Array.from(freqMap.entries()).map(([value, count]) => ({
-        value,
-        count,
-        pct: (count / totalDenom) * 100,
-      }));
-      if (finalType === 'Ordinal' && ordinalOrder) {
-        entries.sort((a, b) => {
-          const ia = ordinalOrder!.indexOf(a.value);
-          const ib = ordinalOrder!.indexOf(b.value);
-          return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-        });
+      if (detailSampling && l1Col?.topCategories && l1Col.topCategories.length > 0) {
+        const entries = l1Col.topCategories.map((c) => ({
+          value: c.value,
+          count: c.count,
+          pct: c.pct,
+        }));
+        if (finalType === 'Ordinal' && ordinalOrder) {
+          entries.sort((a, b) => {
+            const ia = ordinalOrder!.indexOf(a.value);
+            const ib = ordinalOrder!.indexOf(b.value);
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+          });
+        }
+        profile.topValues = entries.slice(0, 12);
       } else {
-        entries.sort((a, b) => b.count - a.count);
+        const totalDenom = Math.max(1, rowCount);
+        const entries = Array.from(freqMap.entries()).map(([value, count]) => ({
+          value,
+          count,
+          pct: (count / totalDenom) * 100,
+        }));
+        if (finalType === 'Ordinal' && ordinalOrder) {
+          entries.sort((a, b) => {
+            const ia = ordinalOrder!.indexOf(a.value);
+            const ib = ordinalOrder!.indexOf(b.value);
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+          });
+        } else {
+          entries.sort((a, b) => b.count - a.count);
+        }
+        profile.topValues = entries.slice(0, 12);
       }
-      profile.topValues = entries.slice(0, 12);
     }
 
-    // Date bounds for Date/Time
+    // Date bounds for Date/Time (exact full-file Layer 1 date range)
     if (finalType === 'Date/Time') {
-      const isoDates = strValues
-        .map((s) => parseDateText(s, true)?.isoDate)
-        .filter((d): d is string => Boolean(d))
-        .sort();
-      if (isoDates.length > 0) {
-        profile.minDate = isoDates[0];
-        profile.maxDate = isoDates[isoDates.length - 1];
-        profile.dateRangeLabel = formatDateRange(profile.minDate, profile.maxDate) ?? undefined;
+      const finalMin = l1Col?.minDate ?? minIsoDate;
+      const finalMax = l1Col?.maxDate ?? maxIsoDate;
+      if (finalMin && finalMax) {
+        profile.minDate = finalMin;
+        profile.maxDate = finalMax;
+        profile.dateRangeLabel = formatDateRange(finalMin, finalMax) ?? undefined;
       }
     }
 
