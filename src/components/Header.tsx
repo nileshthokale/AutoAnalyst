@@ -275,14 +275,59 @@ export function Header({
         className="no-print fixed top-0 inset-x-0 z-40 pointer-events-none pt-3 sm:pt-4 xl:pt-5 px-3 sm:px-5 lg:px-6 xl:px-8"
       >
       <div className="max-w-[1360px] mx-auto flex items-center justify-between gap-1.5 sm:gap-2 xl:gap-3">
-        {/* Left floating translucent wordmark pill */}
-        <button
-          type="button"
-          onClick={() => handleNavClick('home')}
-          className="pointer-events-auto nav-pill-glass rounded-full h-11 px-4 md:px-3.5 lg:px-4 xl:px-5 text-sm xl:text-[15px] font-medium tracking-[-0.03em] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          autoanalyst
-        </button>
+        {/* Left floating cluster: wordmark pill + icon-only theme toggle */}
+        <div className="pointer-events-auto flex items-center gap-1.5 xl:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleNavClick('home')}
+            className="nav-pill-glass rounded-full h-11 px-4 md:px-3.5 lg:px-4 xl:px-5 text-sm xl:text-[15px] font-medium tracking-[-0.03em] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            autoanalyst
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="nav-pill-glass rounded-full h-11 w-11 inline-flex items-center justify-center hover:opacity-80 shrink-0 cursor-pointer"
+          >
+            <span aria-hidden="true" className="theme-toggle-icon">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                data-active={theme === 'light' ? 'true' : 'false'}
+                className="theme-toggle-glyph theme-toggle-moon"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                data-active={theme === 'dark' ? 'true' : 'false'}
+                className="theme-toggle-glyph theme-toggle-sun"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </svg>
+            </span>
+          </button>
+        </div>
 
         {/* Centre floating translucent links pill (Tablet & Desktop >=md) */}
         <nav
@@ -412,16 +457,6 @@ export function Header({
               Sign in
             </a>
           )}
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="nav-pill-glass rounded-full h-11 px-3.5 md:px-3 lg:px-3.5 xl:px-4 text-xs tracking-[0.03em] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {theme === 'dark' ? 'Light' : 'Dark'}
-          </button>
 
           <button
             type="button"

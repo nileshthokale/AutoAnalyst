@@ -5,8 +5,13 @@ import { buildSampleById } from './samples';
 import {
   buildHistoryEntry,
   estimateCleanedRowsByteSize,
+  GUEST_HISTORY_DB_NAME,
+  HISTORY_PRIVACY_NOTE,
+  LEGACY_HISTORY_DB_NAME,
+  LOCAL_HISTORY_DB_NAME,
   MAX_HISTORY_ENTRIES,
   pruneHistoryEntries,
+  resolveHistoryDbName,
   toHistorySummary,
 } from './historyStore';
 
@@ -101,4 +106,24 @@ test('buildHistoryEntry records full-file rowCount and mobile detailSampled meta
   assert.equal(mobileSummary.rowCount, 100_000);
   assert.equal(mobileSummary.detailSampled, true);
   assert.equal(mobileSummary.detailSampledRows, 30_000);
+});
+
+test('resolveHistoryDbName isolates per-account, guest, and local IndexedDB databases', () => {
+  assert.equal(
+    resolveHistoryDbName({ kind: 'account', email: '  Alice.Analyst@Example.COM  ' }),
+    'autoanalyst-alice.analyst@example.com'
+  );
+  assert.equal(
+    resolveHistoryDbName({ kind: 'account', email: 'bob@example.com' }),
+    'autoanalyst-bob@example.com'
+  );
+  assert.equal(resolveHistoryDbName({ kind: 'guest' }), GUEST_HISTORY_DB_NAME);
+  assert.equal(resolveHistoryDbName({ kind: 'local' }), LOCAL_HISTORY_DB_NAME);
+  assert.equal(GUEST_HISTORY_DB_NAME, 'autoanalyst-guest');
+  assert.equal(LOCAL_HISTORY_DB_NAME, 'autoanalyst-local');
+  assert.equal(LEGACY_HISTORY_DB_NAME, 'autoanalyst-device-history');
+  assert.equal(
+    HISTORY_PRIVACY_NOTE,
+    'Your history is stored only on this device, in this browser, under your account. Other accounts on this device cannot see it.'
+  );
 });

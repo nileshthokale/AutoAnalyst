@@ -6,7 +6,6 @@ import { HeroBlock, HeroLines } from './components/MotionPrimitives';
 import { LoginPage } from './components/LoginPage';
 import { NotFoundPage } from './components/NotFoundPage';
 import { Preloader } from './components/Preloader';
-import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
@@ -15,9 +14,10 @@ import {
   deleteHistoryEntry,
   getHistoryEntry,
   listHistorySummaries,
+  migrateLegacyHistoryToAccount,
   saveAnalysisToHistory,
 } from './engine/historyStore';
-import type { HistoryEntrySummary } from './engine/historyStore';
+import type { HistoryEntrySummary, HistoryScope } from './engine/historyStore';
 import { detectLocalMode, isLocalHostname } from './engine/mode';
 import {
   applyDocumentSeo,
@@ -276,15 +276,53 @@ export default function App() {
   const loginReturnRef = useRef<LoginReturnTarget | null>(loadLoginReturnTarget());
   const analyzerModuleRef = useRef<typeof import('./engine/analyzer') | null>(null);
 
-  const refreshHistory = useCallback(async () => {
-    const items = await listHistorySummaries();
-    setHistoryEntries(items);
-    setHistoryLoading(false);
+  const verifiedUser = isLocalMode || sessionVerified ? user : null;
+  const historyScope: HistoryScope | null = isLocalMode
+    ? { kind: 'local' }
+    : verifiedUser?.mode === 'live' && verifiedUser.email
+      ? { kind: 'account', email: verifiedUser.email.trim().toLowerCase() }
+      : !user
+        ? { kind: 'guest' }
+        : null;
+  const historyScopeKey =
+    historyScope === null
+      ? 'pending'
+      : historyScope.kind === 'account'
+        ? `account:${historyScope.email}`
+        : historyScope.kind;
+
+  const historyScopeRef = useRef<HistoryScope | null>(historyScope);
+  historyScopeRef.current = historyScope;
+  const historyLoadSeqRef = useRef<number>(0);
+
+  const refreshHistory = useCallback(async (explicitScope?: HistoryScope | null) => {
+    const targetScope = explicitScope !== undefined ? explicitScope : historyScopeRef.current;
+    const seq = ++historyLoadSeqRef.current;
+    if (!targetScope) {
+      setHistoryEntries([]);
+      setHistoryLoading(true);
+      return;
+    }
+    try {
+      if (targetScope.kind === 'account') {
+        await migrateLegacyHistoryToAccount(targetScope.email);
+      }
+      const items = await listHistorySummaries(targetScope);
+      if (historyLoadSeqRef.current !== seq) return;
+      setHistoryEntries(items);
+      setHistoryLoading(false);
+    } catch {
+      if (historyLoadSeqRef.current !== seq) return;
+      setHistoryEntries([]);
+      setHistoryLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    void refreshHistory();
-  }, [refreshHistory]);
+    setHistoryEntries([]);
+    setHistoryLoading(true);
+    void refreshHistory(historyScopeRef.current);
+  }, [historyScopeKey, refreshHistory]);
 
   const loadAnalyzerModule = useCallback(async () => {
     if (!analyzerModuleRef.current) {
@@ -474,14 +512,14 @@ export default function App() {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else if (next.kind !== 'login' && next.kind !== 'reset-password' && next.kind !== 'not-found') {
+      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isLocalMode, user, syncHistoryPath]);
+  }, [isLocalMode, sessionVerified, user, syncHistoryPath]);
 
   const navigateToPath = useCallback(
     (path: string) => {
@@ -504,11 +542,7 @@ export default function App() {
         setActiveNav('tools');
       } else if (nextRoute.kind === 'guides-index' || nextRoute.kind === 'guide') {
         setActiveNav('guides');
-      } else if (
-        nextRoute.kind !== 'login' &&
-        nextRoute.kind !== 'reset-password' &&
-        nextRoute.kind !== 'not-found'
-      ) {
+      } else if (nextRoute.kind !== 'login' && nextRoute.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -516,7 +550,6 @@ export default function App() {
     [clearGatedToast, isLocalMode, syncHistoryPath]
   );
 
-  const verifiedUser = isLocalMode || sessionVerified ? user : null;
   const isLiveGuest = !isLocalMode && (!verifiedUser || verifiedUser.mode === 'local');
   const isGuestSampleActive =
     isLiveGuest &&
@@ -654,9 +687,24 @@ export default function App() {
     if (!isLocalMode && !hasSignedTokenFormat(profile.sessionToken)) {
       return;
     }
-    saveLiveUser(profile);
+    const normalizedProfile: UserProfile =
+      profile.mode === 'live'
+        ? { ...profile, email: profile.email.trim().toLowerCase() }
+        : profile;
+    saveLiveUser(normalizedProfile);
     clearGatedToast();
-    setUser(profile);
+    historyLoadSeqRef.current += 1;
+    setHistoryEntries([]);
+    setHistoryLoading(true);
+    // Clear any previously opened guest history entry so it never carries over into the signed-in account
+    const keepGuestSampleReport = activeHistoryMeta === null && report?.fileFormat === 'Sample';
+    if (!keepGuestSampleReport) {
+      setActiveHistoryMeta(null);
+      setReport(null);
+      setCleaningContext(null);
+      setOverrides({});
+    }
+    setUser(normalizedProfile);
     setSessionVerified(true);
     setLoginNotice(null);
     setUploadError(null);
@@ -667,11 +715,7 @@ export default function App() {
 
     if (target?.kind === 'public-path') {
       const destRoute = parsePublicRoute(target.pathname);
-      if (
-        destRoute.kind !== 'login' &&
-        destRoute.kind !== 'reset-password' &&
-        destRoute.kind !== 'not-found'
-      ) {
+      if (destRoute.kind !== 'login' && destRoute.kind !== 'not-found') {
         syncHistoryPath(target.pathname, true);
         setPublicRoute(destRoute);
         setStep('upload');
@@ -691,9 +735,12 @@ export default function App() {
     setPublicRoute({ kind: 'app' });
 
     if (target?.kind === 'app-step') {
-      const destStep = target.step === 'signin' ? 'upload' : target.step;
+      const destStep =
+        target.step === 'signin' || (target.step === 'dashboard' && !keepGuestSampleReport)
+          ? 'upload'
+          : target.step;
       setStep(destStep);
-      setActiveNav(target.activeNav);
+      setActiveNav(destStep === 'upload' && target.activeNav === 'dashboard' ? 'home' : target.activeNav);
       if (target.scrollId) {
         pendingScrollIdRef.current = target.scrollId;
       } else {
@@ -702,7 +749,7 @@ export default function App() {
       return;
     }
 
-    if (report?.fileFormat === 'Sample' || activeHistoryMeta !== null) {
+    if (keepGuestSampleReport) {
       setStep('dashboard');
       setActiveNav('dashboard');
     } else {
@@ -720,6 +767,9 @@ export default function App() {
     pendingScrollIdRef.current = null;
     loginReturnRef.current = null;
     saveLoginReturnTarget(null);
+    historyLoadSeqRef.current += 1;
+    setHistoryEntries([]);
+    setHistoryLoading(true);
     setSessionVerified(false);
     setUser(null);
     setCleaningContext(null);
@@ -859,10 +909,13 @@ export default function App() {
   ) => {
     setCleaningContext(context);
 
-    // Automatically persist completed analysis to device-only IndexedDB history (signed-in, guest-sample, and local modes)
-    void saveAnalysisToHistory(computedReport).then(() => {
-      void refreshHistory();
-    });
+    // Automatically persist completed analysis to this account's (or guest/local) IndexedDB database
+    const saveScope = historyScopeRef.current;
+    if (saveScope) {
+      void saveAnalysisToHistory(computedReport, saveScope).then(() => {
+        void refreshHistory();
+      });
+    }
 
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -965,7 +1018,9 @@ export default function App() {
   };
 
   const handleOpenHistoryEntry = async (id: string) => {
-    const entry = await getHistoryEntry(id);
+    const scope = historyScopeRef.current;
+    if (!scope) return;
+    const entry = await getHistoryEntry(id, scope);
     if (!entry) {
       void refreshHistory();
       return;
@@ -992,12 +1047,16 @@ export default function App() {
   };
 
   const handleDeleteHistoryEntry = async (id: string) => {
-    await deleteHistoryEntry(id);
+    const scope = historyScopeRef.current;
+    if (!scope) return;
+    await deleteHistoryEntry(id, scope);
     setHistoryEntries((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleClearAllHistory = async () => {
-    await clearAllHistory();
+    const scope = historyScopeRef.current;
+    if (!scope) return;
+    await clearAllHistory(scope);
     setHistoryEntries([]);
   };
 
@@ -1125,9 +1184,12 @@ export default function App() {
       nextOverrides
     );
     setReport(updatedReport);
-    void saveAnalysisToHistory(updatedReport).then(() => {
-      void refreshHistory();
-    });
+    const saveScope = historyScopeRef.current;
+    if (saveScope) {
+      void saveAnalysisToHistory(updatedReport, saveScope).then(() => {
+        void refreshHistory();
+      });
+    }
   };
 
   const handleResetOverrides = async () => {
@@ -1136,9 +1198,12 @@ export default function App() {
     const mod = await loadAnalyzerModule();
     const updatedReport = mod.rebuildReportWithOverrides(report.cleanedRows, cleaningContext, {});
     setReport(updatedReport);
-    void saveAnalysisToHistory(updatedReport).then(() => {
-      void refreshHistory();
-    });
+    const saveScope = historyScopeRef.current;
+    if (saveScope) {
+      void saveAnalysisToHistory(updatedReport, saveScope).then(() => {
+        void refreshHistory();
+      });
+    }
   };
 
   const effectiveStep: AppStep =
@@ -1155,19 +1220,17 @@ export default function App() {
       ? `not-found-${publicRoute.pathname}`
       : publicRoute.kind === 'login'
         ? 'login'
-        : publicRoute.kind === 'reset-password'
-          ? 'reset-password'
-          : publicRoute.kind === 'tool'
-            ? `tool-${publicRoute.toolId}`
-            : publicRoute.kind === 'guides-index'
-              ? 'guides-index'
-              : publicRoute.kind === 'guide'
-                ? `guide-${publicRoute.slug}`
-                : effectiveStep === 'dashboard'
-                  ? report
-                    ? `dashboard-${report.id}`
-                    : 'dashboard-empty'
-                  : effectiveStep;
+        : publicRoute.kind === 'tool'
+          ? `tool-${publicRoute.toolId}`
+          : publicRoute.kind === 'guides-index'
+            ? 'guides-index'
+            : publicRoute.kind === 'guide'
+              ? `guide-${publicRoute.slug}`
+              : effectiveStep === 'dashboard'
+                ? report
+                  ? `dashboard-${report.id}`
+                  : 'dashboard-empty'
+                : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
@@ -1196,9 +1259,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         activeNav={
-          publicRoute.kind === 'not-found' ||
-          publicRoute.kind === 'login' ||
-          publicRoute.kind === 'reset-password'
+          publicRoute.kind === 'not-found' || publicRoute.kind === 'login'
             ? null
             : activeNav
         }
@@ -1252,10 +1313,6 @@ export default function App() {
                   onOpenPrivacy={() => handleNavigate('privacy')}
                   onComplete={handleLoginComplete}
                 />
-              )}
-
-              {publicRoute.kind === 'reset-password' && (
-                <ResetPasswordPage onGoToLogin={() => openLoginPage()} />
               )}
 
               {publicRoute.kind === 'tool' && (
@@ -1319,7 +1376,8 @@ export default function App() {
                   <HistoryPage
                     entries={historyEntries}
                     isLoading={historyLoading}
-                    isSignedIn={Boolean(user && user.mode === 'live')}
+                    isSignedIn={Boolean(verifiedUser && verifiedUser.mode === 'live')}
+                    accountKey={verifiedUser?.mode === 'live' ? verifiedUser.email : null}
                     onOpenEntry={handleOpenHistoryEntry}
                     onDeleteEntry={handleDeleteHistoryEntry}
                     onClearAll={handleClearAllHistory}

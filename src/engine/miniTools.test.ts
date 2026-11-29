@@ -149,9 +149,9 @@ test('Public SEO route parser and per-page metadata match all 7 new URLs exactly
   assert.ok(loginMeta.robots?.includes('noindex'));
 
   const resetRoute = parsePublicRoute('/reset-password');
-  assert.equal(resetRoute.kind, 'reset-password');
+  assert.equal(resetRoute.kind, 'not-found');
   const resetMeta = getSeoMetaForRoute(resetRoute);
-  assert.equal(resetMeta.title, 'Reset password — AutoAnalyst');
+  assert.equal(resetMeta.title, 'Page not found — AutoAnalyst');
   assert.ok(resetMeta.robots?.includes('noindex'));
 
   const missing = parsePublicRoute('/this-page-does-not-exist');

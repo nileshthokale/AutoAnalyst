@@ -8,15 +8,16 @@ import {
 import type { HistoryEntrySummary } from '../engine/historyStore';
 import { HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
 
-const NEW_DEVICE_NOTICE_SEEN_KEY = 'autoanalyst-history-new-device-notice-seen-v1';
+const NEW_DEVICE_NOTICE_SEEN_PREFIX = 'autoanalyst-history-new-device-notice-seen-v2';
 
 const NEW_DEVICE_NOTICE_TEXT =
-  "Your data lives on your other device. Your past analyses are stored only in the browser where you ran them — they are never uploaded to any server, so they can't appear here. Open AutoAnalyst on that device and browser to see them, or download the HTML report / ZIP from there to carry a copy anywhere.";
+  'Your history is stored only on this device, in this browser, under your account. Other accounts on this device cannot see it. Past analyses from another device or browser cannot appear here — download the HTML report or ZIP from that browser to carry a copy anywhere.';
 
 interface HistoryPageProps {
   entries: HistoryEntrySummary[];
   isLoading?: boolean;
   isSignedIn?: boolean;
+  accountKey?: string | null;
   onOpenEntry: (id: string) => void;
   onDeleteEntry: (id: string) => void;
   onClearAll: () => void;
@@ -29,6 +30,7 @@ export function HistoryPage({
   entries,
   isLoading = false,
   isSignedIn = false,
+  accountKey = null,
   onOpenEntry,
   onDeleteEntry,
   onClearAll,
@@ -39,19 +41,22 @@ export function HistoryPage({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [showNewDevicePopup, setShowNewDevicePopup] = useState(false);
 
-  // Show the one-time new-device popup once per browser when a signed-in user opens an empty History
+  // Show the one-time notice once per signed-in account when opening an empty History
   useEffect(() => {
     if (!isSignedIn || isLoading || entries.length > 0) return;
+    const storageKey = accountKey
+      ? `${NEW_DEVICE_NOTICE_SEEN_PREFIX}:${accountKey.trim().toLowerCase()}`
+      : NEW_DEVICE_NOTICE_SEEN_PREFIX;
     try {
-      if (window.localStorage.getItem(NEW_DEVICE_NOTICE_SEEN_KEY) === '1') {
+      if (window.localStorage.getItem(storageKey) === '1') {
         return;
       }
-      window.localStorage.setItem(NEW_DEVICE_NOTICE_SEEN_KEY, '1');
+      window.localStorage.setItem(storageKey, '1');
       setShowNewDevicePopup(true);
     } catch {
       setShowNewDevicePopup(true);
     }
-  }, [isSignedIn, isLoading, entries.length]);
+  }, [isSignedIn, isLoading, entries.length, accountKey]);
 
   useEffect(() => {
     if (!showNewDevicePopup) return;
@@ -161,7 +166,7 @@ export function HistoryPage({
               >
                 {isSignedIn
                   ? NEW_DEVICE_NOTICE_TEXT
-                  : 'Run any spreadsheet or sample dataset and AutoAnalyst saves the full dashboard on this device so you can revisit it anytime without re-uploading.'}
+                  : 'Your history is stored only on this device, in this browser, under your account. Other accounts on this device cannot see it. Run any spreadsheet or sample dataset and AutoAnalyst saves the dashboard locally so you can reopen it anytime.'}
               </p>
               <div className="mt-8 flex flex-col sm:flex-row sm:flex-wrap gap-3">
                 <button

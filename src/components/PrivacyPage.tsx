@@ -204,8 +204,9 @@ export function PrivacyPage() {
               </div>
               <div className="lg:col-span-8">
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
-                  Your analysis history is stored only on your own device in your browser’s local
-                  storage (IndexedDB), keeping up to your 15 most recent analyses. It is never
+                  Your history is stored only on this device, in this browser, under your account.
+                  Other accounts on this device cannot see it. Each account gets its own separate
+                  browser database (IndexedDB), keeping up to 15 recent analyses, and it is never
                   uploaded to us or to anyone else. You can delete any single entry or erase all of
                   your history anytime from the History page. Clearing your browser data — or
                   opening AutoAnalyst on a different device or browser — means that history is not
@@ -237,15 +238,15 @@ export function PrivacyPage() {
                 </p>
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
                   If you create an account with a password, the password is stored scrambled
-                  (hashed) — it can never be read back, by anyone, including the site owner. When
-                  you create an account, we email you a one-time verification code through Resend,
-                  our email provider, to confirm the email is yours. Password reset links are also
-                  sent by Resend; a reset link works once and expires in 1 hour.
+                  (hashed) — it can never be read back, by anyone, including the site owner. There
+                  is no password reset. If you forget your password, the account and the data stored
+                  under it in your browser cannot be recovered.
                 </p>
                 <p className="type-body text-[#D8D3C8] max-w-[44rem]">
                   Signing out clears your sign-in session right away, while your saved analysis
-                  history remains on this device until you delete it. In every case, we never see,
-                  receive, or store the files you analyse or the results you generate.
+                  history remains in your account’s separate browser database on this device until
+                  you delete it. In every case, we never see, receive, or store the files you
+                  analyse or the results you generate.
                 </p>
               </div>
             </ScrollReveal>

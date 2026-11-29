@@ -53,7 +53,7 @@ export async function handleSession(
     }
 
     const rows = await sql`
-      SELECT id, name, email, role, provider, email_verified
+      SELECT id, name, email, role, provider
       FROM users
       WHERE lower(email) = ${payload.sub}
       LIMIT 1
@@ -66,11 +66,10 @@ export async function handleSession(
           email: string;
           role?: string | null;
           provider?: string | null;
-          email_verified?: boolean | null;
         }
       | undefined;
 
-    if (!user || user.email_verified !== true) {
+    if (!user) {
       res.status(401).json({ ok: false, error: 'unauthorized' });
       return;
     }

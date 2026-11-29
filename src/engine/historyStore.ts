@@ -1,13 +1,41 @@
 import type { AnalysisReport, CleanedRow } from './types';
 
-export const HISTORY_DB_NAME = 'autoanalyst-device-history';
+export const LEGACY_HISTORY_DB_NAME = 'autoanalyst-device-history';
+export const GUEST_HISTORY_DB_NAME = 'autoanalyst-guest';
+export const LOCAL_HISTORY_DB_NAME = 'autoanalyst-local';
+export const HISTORY_DB_NAME = LOCAL_HISTORY_DB_NAME;
 export const HISTORY_DB_VERSION = 1;
 export const HISTORY_STORE_NAME = 'analyses';
 export const MAX_HISTORY_ENTRIES = 15;
 export const MAX_CLEANED_ROWS_BYTES = 8 * 1024 * 1024; // ~8 MB threshold
+export const LEGACY_MIGRATION_STORAGE_KEY = 'autoanalyst-legacy-history-migrated-v1';
 
 export const HISTORY_PRIVACY_NOTE =
-  'History is stored only on this device, in this browser. It is never uploaded. Clearing your browser data erases it.';
+  'Your history is stored only on this device, in this browser, under your account. Other accounts on this device cannot see it.';
+
+export type HistoryScope =
+  | { kind: 'local' }
+  | { kind: 'guest' }
+  | { kind: 'account'; email: string };
+
+export const DEFAULT_HISTORY_SCOPE: HistoryScope = { kind: 'local' };
+
+/**
+ * Resolves the isolated IndexedDB database name for a given scope:
+ * - Signed-in account -> `autoanalyst-<email lowercased>`
+ * - Guest (live site, signed out) -> `autoanalyst-guest`
+ * - Local mode (localhost / private LAN, no sign-in) -> `autoanalyst-local`
+ */
+export function resolveHistoryDbName(scope: HistoryScope = DEFAULT_HISTORY_SCOPE): string {
+  if (scope.kind === 'account') {
+    const normalized = scope.email.trim().toLowerCase();
+    return normalized ? `autoanalyst-${normalized}` : GUEST_HISTORY_DB_NAME;
+  }
+  if (scope.kind === 'guest') {
+    return GUEST_HISTORY_DB_NAME;
+  }
+  return LOCAL_HISTORY_DB_NAME;
+}
 
 export interface HistoryEntrySummary {
   id: string;
@@ -160,21 +188,21 @@ export function formatHistoryDate(isoString: string): string {
 }
 
 /* =========================================================================
- * IndexedDB Persistence Layer (Device-only, zero network calls)
+ * Per-Account IndexedDB Persistence Layer (Device-only, zero network calls)
  * ========================================================================= */
 
 function hasIndexedDb(): boolean {
   return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
 }
 
-function openHistoryDb(): Promise<IDBDatabase> {
+function openHistoryDbByName(dbName: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!hasIndexedDb()) {
       reject(new Error('IndexedDB is not available in this browser context.'));
       return;
     }
 
-    const request = window.indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
+    const request = window.indexedDB.open(dbName, HISTORY_DB_VERSION);
 
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -189,11 +217,29 @@ function openHistoryDb(): Promise<IDBDatabase> {
   });
 }
 
+function deleteDatabaseByName(dbName: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!hasIndexedDb()) {
+      resolve();
+      return;
+    }
+    try {
+      const req = window.indexedDB.deleteDatabase(dbName);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 function runIdbTransaction<T>(
+  dbName: string,
   mode: IDBTransactionMode,
   action: (store: IDBObjectStore) => IDBRequest<T>
 ): Promise<T> {
-  return openHistoryDb().then(
+  return openHistoryDbByName(dbName).then(
     (db) =>
       new Promise<T>((resolve, reject) => {
         let resultValue: T;
@@ -223,19 +269,139 @@ function runIdbTransaction<T>(
   );
 }
 
+async function doesDatabaseExist(dbName: string): Promise<boolean | null> {
+  if (!hasIndexedDb()) return false;
+  try {
+    const idb = window.indexedDB as IDBFactory & {
+      databases?: () => Promise<Array<{ name?: string }>>;
+    };
+    if (typeof idb.databases === 'function') {
+      const list = await idb.databases();
+      return list.some((info) => info.name === dbName);
+    }
+  } catch {
+    // Fallback to open-and-inspect when databases() is unavailable
+  }
+  return null;
+}
+
 /**
- * Saves a completed AnalysisReport to IndexedDB on this device and prunes
- * any entries beyond the 15 most recent. Never throws to callers.
+ * One-time migration from the legacy shared IndexedDB (`autoanalyst-device-history`)
+ * into the FIRST account that signs in after per-account database isolation.
+ * Preserves existing analyses without deleting them, transfers them exclusively to
+ * the claiming account, and removes the old shared DB so subsequent accounts never see them.
+ */
+export async function migrateLegacyHistoryToAccount(
+  email: string
+): Promise<{ migratedCount: number; alreadyMigrated: boolean }> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail || !hasIndexedDb()) {
+    return { migratedCount: 0, alreadyMigrated: false };
+  }
+
+  try {
+    const claimedBy = window.localStorage.getItem(LEGACY_MIGRATION_STORAGE_KEY);
+    if (claimedBy) {
+      return { migratedCount: 0, alreadyMigrated: true };
+    }
+  } catch {
+    // Continue safely if localStorage is restricted
+  }
+
+  try {
+    const exists = await doesDatabaseExist(LEGACY_HISTORY_DB_NAME);
+    if (exists === false) {
+      try {
+        window.localStorage.setItem(LEGACY_MIGRATION_STORAGE_KEY, normalizedEmail);
+      } catch {
+        // Ignore storage write errors
+      }
+      return { migratedCount: 0, alreadyMigrated: false };
+    }
+
+    const legacyEntries = await runIdbTransaction<HistoryEntry[]>(
+      LEGACY_HISTORY_DB_NAME,
+      'readonly',
+      (store) => store.getAll()
+    );
+
+    if (legacyEntries && legacyEntries.length > 0) {
+      const targetDbName = resolveHistoryDbName({ kind: 'account', email: normalizedEmail });
+      const targetDb = await openHistoryDbByName(targetDbName);
+
+      await new Promise<void>((resolve, reject) => {
+        const tx = targetDb.transaction(HISTORY_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(HISTORY_STORE_NAME);
+
+        for (const item of legacyEntries) {
+          if (item && typeof item.id === 'string') {
+            store.put(item);
+          }
+        }
+
+        const getAllReq = store.getAll();
+        getAllReq.onsuccess = () => {
+          const all = (getAllReq.result as HistoryEntry[]) || [];
+          const { removedIds } = pruneHistoryEntries(all, MAX_HISTORY_ENTRIES);
+          for (const id of removedIds) {
+            store.delete(id);
+          }
+        };
+
+        tx.oncomplete = () => {
+          targetDb.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          targetDb.close();
+          reject(tx.error ?? new Error('Failed to migrate legacy history entries.'));
+        };
+        tx.onabort = () => {
+          targetDb.close();
+          reject(tx.error ?? new Error('Legacy history migration aborted.'));
+        };
+      });
+
+      // Clear and remove the old shared DB only AFTER the account DB transaction committed
+      await deleteDatabaseByName(LEGACY_HISTORY_DB_NAME);
+
+      try {
+        window.localStorage.setItem(LEGACY_MIGRATION_STORAGE_KEY, normalizedEmail);
+      } catch {
+        // Ignore storage write errors
+      }
+
+      return { migratedCount: legacyEntries.length, alreadyMigrated: false };
+    }
+
+    // Legacy DB was empty; remove empty stub and mark claimed
+    await deleteDatabaseByName(LEGACY_HISTORY_DB_NAME);
+    try {
+      window.localStorage.setItem(LEGACY_MIGRATION_STORAGE_KEY, normalizedEmail);
+    } catch {
+      // Ignore storage write errors
+    }
+    return { migratedCount: 0, alreadyMigrated: false };
+  } catch {
+    return { migratedCount: 0, alreadyMigrated: false };
+  }
+}
+
+/**
+ * Saves a completed AnalysisReport to the active account's (or guest/local) IndexedDB
+ * database and prunes any entries beyond the 15 most recent. Never throws to callers.
  */
 export async function saveAnalysisToHistory(
-  report: AnalysisReport
+  report: AnalysisReport,
+  scope: HistoryScope = DEFAULT_HISTORY_SCOPE
 ): Promise<HistoryEntrySummary | null> {
   if (!hasIndexedDb()) return null;
 
+  const dbName = resolveHistoryDbName(scope);
   let entry = buildHistoryEntry(report);
 
   const persistWithPrune = async (candidate: HistoryEntry): Promise<void> => {
-    const db = await openHistoryDb();
+    const db = await openHistoryDbByName(dbName);
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(HISTORY_STORE_NAME, 'readwrite');
       const store = tx.objectStore(HISTORY_STORE_NAME);
@@ -288,10 +454,15 @@ export async function saveAnalysisToHistory(
   }
 }
 
-export async function listHistorySummaries(): Promise<HistoryEntrySummary[]> {
+export async function listHistorySummaries(
+  scope: HistoryScope = DEFAULT_HISTORY_SCOPE
+): Promise<HistoryEntrySummary[]> {
   if (!hasIndexedDb()) return [];
+  const dbName = resolveHistoryDbName(scope);
   try {
-    const all = await runIdbTransaction<HistoryEntry[]>('readonly', (store) => store.getAll());
+    const all = await runIdbTransaction<HistoryEntry[]>(dbName, 'readonly', (store) =>
+      store.getAll()
+    );
     const { kept } = pruneHistoryEntries(all || [], MAX_HISTORY_ENTRIES);
     return kept.map(toHistorySummary);
   } catch {
@@ -299,10 +470,14 @@ export async function listHistorySummaries(): Promise<HistoryEntrySummary[]> {
   }
 }
 
-export async function getHistoryEntry(id: string): Promise<HistoryEntry | null> {
+export async function getHistoryEntry(
+  id: string,
+  scope: HistoryScope = DEFAULT_HISTORY_SCOPE
+): Promise<HistoryEntry | null> {
   if (!hasIndexedDb()) return null;
+  const dbName = resolveHistoryDbName(scope);
   try {
-    const entry = await runIdbTransaction<HistoryEntry | undefined>('readonly', (store) =>
+    const entry = await runIdbTransaction<HistoryEntry | undefined>(dbName, 'readonly', (store) =>
       store.get(id)
     );
     return entry ?? null;
@@ -311,19 +486,26 @@ export async function getHistoryEntry(id: string): Promise<HistoryEntry | null> 
   }
 }
 
-export async function deleteHistoryEntry(id: string): Promise<void> {
+export async function deleteHistoryEntry(
+  id: string,
+  scope: HistoryScope = DEFAULT_HISTORY_SCOPE
+): Promise<void> {
   if (!hasIndexedDb()) return;
+  const dbName = resolveHistoryDbName(scope);
   try {
-    await runIdbTransaction('readwrite', (store) => store.delete(id));
+    await runIdbTransaction(dbName, 'readwrite', (store) => store.delete(id));
   } catch {
     // Ignore restricted browser storage errors
   }
 }
 
-export async function clearAllHistory(): Promise<void> {
+export async function clearAllHistory(
+  scope: HistoryScope = DEFAULT_HISTORY_SCOPE
+): Promise<void> {
   if (!hasIndexedDb()) return;
+  const dbName = resolveHistoryDbName(scope);
   try {
-    await runIdbTransaction('readwrite', (store) => store.clear());
+    await runIdbTransaction(dbName, 'readwrite', (store) => store.clear());
   } catch {
     // Ignore restricted browser storage errors
   }

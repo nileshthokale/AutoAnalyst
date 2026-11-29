@@ -988,6 +988,56 @@ html.theme-transition *::after {
 .mobile-nav-panel[data-state="open"] .mobile-nav-delay-7 { animation-delay: 520ms; }
 .mobile-nav-panel[data-state="open"] .mobile-nav-delay-8 { animation-delay: 585ms; }
 
+/* ==========================================================================
+   THEME TOGGLE ICON MORPH (Moon <-> Sun rotate + scale + fade)
+   ========================================================================== */
+.theme-toggle-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+}
+
+.theme-toggle-glyph {
+  position: absolute;
+  inset: 0;
+  width: 19px;
+  height: 19px;
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.theme-transition .theme-toggle-glyph {
+  transition-property: transform, opacity, color, stroke !important;
+  transition-duration: 300ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.theme-toggle-moon[data-active="true"] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.theme-toggle-moon[data-active="false"] {
+  opacity: 0;
+  transform: rotate(-75deg) scale(0.55);
+}
+
+.theme-toggle-sun[data-active="true"] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.theme-toggle-sun[data-active="false"] {
+  opacity: 0;
+  transform: rotate(75deg) scale(0.55);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aurora-hero::before,
   .aurora-hero::after {
@@ -998,6 +1048,10 @@ html.theme-transition *::after {
   .mobile-nav-panel,
   .mobile-nav-panel[data-state="open"] .mobile-nav-item {
     animation: none !important;
+  }
+
+  html.theme-transition .theme-toggle-glyph {
+    transition-duration: 0.01ms !important;
   }
 
   *, *::before, *::after {

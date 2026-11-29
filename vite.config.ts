@@ -42,17 +42,19 @@ export default defineConfig(({ command }) => {
           const allowedEndpoints = new Set([
             '/api/register',
             '/api/signup',
-            '/api/verify-otp',
-            '/api/resend-otp',
             '/api/login',
-            '/api/forgot',
-            '/api/reset',
             '/api/session',
           ]);
           server.middlewares.use(async (req, res, next) => {
             const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
-            if (!allowedEndpoints.has(urlPath)) {
+            if (!urlPath.startsWith('/api/')) {
               next();
+              return;
+            }
+            if (!allowedEndpoints.has(urlPath)) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: 'not-found' }));
               return;
             }
             try {

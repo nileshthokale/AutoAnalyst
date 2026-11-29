@@ -1,33 +1,29 @@
 import {
-  checkAndConsumeOtpSendLimits,
+  consumeRateLimit,
   createSqlClient,
   enforcePostSecurity,
   ensureUsersSchema,
-  generateOtpCode,
   getClientIp,
   getDatabaseUrl,
-  getResendApiKey,
   hashPassword,
+  HOUR_MS,
   logSecurityEvent,
   normalizeEmail,
   normalizeRole,
-  OTP_RESEND_COOLDOWN_SECONDS,
-  OTP_TTL_MS,
   parseJsonBody,
+  resolveSessionSecret,
   sanitizeDisplayName,
-  sendOtpEmail,
-  sha256Hex,
+  SIGNUP_MAX_PER_IP_PER_HOUR,
+  signSessionToken,
 } from './_lib/auth.js';
-import type { ApiRequest, ApiResponse, FetchLike, SqlExecutor } from './_lib/auth.js';
+import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
 
 export async function handleSignup(
   req: ApiRequest,
   res: ApiResponse,
   deps?: {
     sql?: SqlExecutor;
-    resendApiKey?: string | null;
-    fetchImpl?: FetchLike;
-    generateOtp?: () => string;
+    sessionSecret?: string | null;
     nowMs?: () => number;
   }
 ): Promise<void> {
@@ -43,8 +39,10 @@ export async function handleSignup(
     sql = createSqlClient(databaseUrl);
   }
 
-  const resendApiKey =
-    deps && 'resendApiKey' in deps ? deps.resendApiKey : getResendApiKey();
+  if (deps && 'sessionSecret' in deps && !deps.sessionSecret) {
+    res.status(500).json({ ok: false });
+    return;
+  }
 
   const body = parseJsonBody(req.body);
   if (!body) {
@@ -77,30 +75,35 @@ export async function handleSignup(
 
   try {
     await ensureUsersSchema(sql);
+    const sessionSecret =
+      deps && 'sessionSecret' in deps && deps.sessionSecret
+        ? deps.sessionSecret
+        : await resolveSessionSecret(sql);
 
     const existingRows = await sql`
-      SELECT id, password_hash, email_verified
+      SELECT id
       FROM users
       WHERE lower(email) = ${email}
       LIMIT 1
     `;
 
-    const existing = existingRows[0] as
-      | { id: number; password_hash?: string | null; email_verified?: boolean | null }
-      | undefined;
-
-    if (existing && existing.email_verified === true) {
+    if (existingRows.length > 0) {
       res.status(409).json({ ok: false, error: 'account-exists' });
       return;
     }
 
-    const rateCheck = await checkAndConsumeOtpSendLimits(sql, { email, ip, nowMs });
+    const rateCheck = await consumeRateLimit(sql, {
+      key: ip,
+      action: 'signup_ip_hour',
+      maxCount: SIGNUP_MAX_PER_IP_PER_HOUR,
+      windowMs: HOUR_MS,
+      nowMs,
+    });
     if (!rateCheck.allowed) {
       logSecurityEvent('rate_limit_blocked', {
         email,
         ip,
         action: 'signup',
-        reason: rateCheck.reason,
       });
       res.status(429).json({
         ok: false,
@@ -111,74 +114,58 @@ export async function handleSignup(
     }
 
     const passwordHash = await hashPassword(password);
-    const plainCode = (deps?.generateOtp ?? generateOtpCode)();
-    const otpHash = sha256Hex(plainCode);
-    const otpExpires = new Date(nowMs + OTP_TTL_MS).toISOString();
 
-    if (!existing) {
-      await sql`
-        INSERT INTO users (
-          name,
-          email,
-          role,
-          provider,
-          password_hash,
-          email_verified,
-          otp_hash,
-          otp_expires,
-          otp_attempts,
-          failed_login_attempts,
-          login_locked_until
-        )
-        VALUES (
-          ${name},
-          ${email},
-          ${role},
-          'email',
-          ${passwordHash},
-          false,
-          ${otpHash},
-          ${otpExpires},
-          0,
-          0,
-          null
-        )
-      `;
-    } else {
-      await sql`
-        UPDATE users
-        SET
-          name = ${name},
-          email = ${email},
-          role = ${role},
-          provider = 'email',
-          password_hash = ${passwordHash},
-          email_verified = false,
-          otp_hash = ${otpHash},
-          otp_expires = ${otpExpires},
-          otp_attempts = 0,
-          last_seen = now()
-        WHERE id = ${existing.id}
-      `;
-    }
+    await sql`
+      INSERT INTO users (
+        name,
+        email,
+        role,
+        provider,
+        password_hash,
+        email_verified,
+        failed_login_attempts,
+        login_locked_until
+      )
+      VALUES (
+        ${name},
+        ${email},
+        ${role},
+        'email',
+        ${passwordHash},
+        true,
+        0,
+        null
+      )
+    `;
 
-    const sent = await sendOtpEmail(resendApiKey, email, plainCode, deps?.fetchImpl);
-    if (!sent) {
-      // eslint-disable-next-line no-console
-      console.error('[auth/signup] OTP email not delivered; continuing to verification view');
-    }
+    const session = signSessionToken(
+      { email, name, role, provider: 'email' },
+      sessionSecret,
+      Math.floor(nowMs / 1000)
+    );
 
     logSecurityEvent('signup', { email, ip });
-    logSecurityEvent('otp_sent', { email, ip, action: 'signup' });
 
     res.status(200).json({
       ok: true,
-      pendingVerification: true,
-      cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+      user: {
+        name,
+        email,
+        role,
+        provider: 'email',
+      },
+      token: session.token,
+      expiresAt: session.expiresAt,
     });
   } catch (err) {
+    // Handle unique-index race cleanly without leaking internal errors
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('unique') || msg.toLowerCase().includes('duplicate')) {
+      res.status(409).json({ ok: false, error: 'account-exists' });
+      return;
+    }
     // eslint-disable-next-line no-console
-    console.error('[auth/signup] error:', err instanceof Error ? err.message : String(err));
+    console.error('[auth/signup] error:', msg);
     res.status(500).json({ ok: false });
   }
 }

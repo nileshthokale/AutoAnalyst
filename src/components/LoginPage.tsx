@@ -1,4 +1,4 @@
-import { Eye, EyeOff } from 'lucide-react';
+import { AlertTriangle, Check, Eye, EyeOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   getGoogleClientId,
@@ -20,7 +20,7 @@ interface LoginPageProps {
 }
 
 type AuthTab = 'signup' | 'login';
-type CardView = 'auth' | 'verify-otp' | 'forgot';
+type PasswordStrengthLevel = 'Weak' | 'Okay' | 'Strong';
 
 const ROLES: UserProfile['role'][] = ['Data Analyst', 'Student', 'Business'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -34,6 +34,36 @@ function normalizeUserRole(raw: unknown): UserProfile['role'] {
   return 'Data Analyst';
 }
 
+export function evaluatePasswordStrength(password: string): {
+  level: PasswordStrengthLevel;
+  score: 0 | 1 | 2 | 3;
+  hasMinLength: boolean;
+  hasLettersAndNumbers: boolean;
+  hasSymbol: boolean;
+} {
+  const hasMinLength = password.length >= 8;
+  const hasLettersAndNumbers = /[a-zA-Z]/.test(password) && /[0-9]/.test(password);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(password);
+
+  if (password.length === 0) {
+    return { level: 'Weak', score: 0, hasMinLength, hasLettersAndNumbers, hasSymbol };
+  }
+
+  if (!hasMinLength) {
+    return { level: 'Weak', score: 1, hasMinLength, hasLettersAndNumbers, hasSymbol };
+  }
+
+  if (hasLettersAndNumbers && (hasSymbol || password.length >= 12)) {
+    return { level: 'Strong', score: 3, hasMinLength, hasLettersAndNumbers, hasSymbol };
+  }
+
+  if (hasLettersAndNumbers || hasSymbol || password.length >= 10) {
+    return { level: 'Okay', score: 2, hasMinLength, hasLettersAndNumbers, hasSymbol };
+  }
+
+  return { level: 'Weak', score: 1, hasMinLength, hasLettersAndNumbers, hasSymbol };
+}
+
 export function LoginPage({
   onComplete,
   onOpenPrivacy,
@@ -41,7 +71,6 @@ export function LoginPage({
   theme = 'light',
 }: LoginPageProps) {
   const [activeTab, setActiveTab] = useState<AuthTab>('signup');
-  const [cardView, setCardView] = useState<CardView>('auth');
 
   // Create account form state
   const [signupName, setSignupName] = useState('');
@@ -54,21 +83,6 @@ export function LoginPage({
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
-
-  // Verification (OTP) view state
-  const [verifyEmail, setVerifyEmail] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [verifyInfo, setVerifyInfo] = useState<string | null>(null);
-  const [resendStatus, setResendStatus] = useState<string | null>(null);
-  const [isResending, setIsResending] = useState(false);
-  const [resendCooldown, setResendCooldown] = useState(0);
-
-  // Forgot password view state
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotSent, setForgotSent] = useState(false);
-  const [forgotMessage, setForgotMessage] = useState(
-    'If an account exists for that email, a reset link is on its way. It expires in 1 hour.'
-  );
 
   // Shared error / busy / Google state
   const [error, setError] = useState<string | null>(null);
@@ -85,13 +99,12 @@ export function LoginPage({
   const signupPasswordRef = useRef<HTMLInputElement | null>(null);
   const loginEmailRef = useRef<HTMLInputElement | null>(null);
   const loginPasswordRef = useRef<HTMLInputElement | null>(null);
-  const otpInputRef = useRef<HTMLInputElement | null>(null);
-  const forgotEmailRef = useRef<HTMLInputElement | null>(null);
   const googleBtnHostRef = useRef<HTMLDivElement | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   const googleClientId = getGoogleClientId();
+  const passwordStrength = evaluatePasswordStrength(signupPassword);
 
   const exchangeGoogleCredentialForSession = async (
     credential: string,
@@ -142,7 +155,7 @@ export function LoginPage({
 
   // Mount real Google Identity Services sign-in button only when VITE_GOOGLE_CLIENT_ID is configured
   useEffect(() => {
-    if (!googleClientId || pendingGoogleUser || cardView !== 'auth') return;
+    if (!googleClientId || pendingGoogleUser) return;
     let cancelled = false;
 
     loadGoogleIdentityScript()
@@ -208,28 +221,7 @@ export function LoginPage({
     return () => {
       cancelled = true;
     };
-  }, [googleClientId, theme, pendingGoogleUser, cardView]);
-
-  // 60-second visible countdown timer for Resend OTP
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendCooldown]);
-
-  useEffect(() => {
-    if (cardView === 'verify-otp') {
-      window.requestAnimationFrame(() => {
-        otpInputRef.current?.focus();
-      });
-    } else if (cardView === 'forgot') {
-      window.requestAnimationFrame(() => {
-        forgotEmailRef.current?.focus();
-      });
-    }
-  }, [cardView]);
+  }, [googleClientId, theme, pendingGoogleUser]);
 
   const handleGoogleFallbackClick = () => {
     setError(null);
@@ -257,10 +249,8 @@ export function LoginPage({
 
   const switchTab = (tab: AuthTab) => {
     setActiveTab(tab);
-    setCardView('auth');
     setError(null);
     setGoogleNotice(null);
-    setForgotSent(false);
   };
 
   const handleSignupSubmit = async (e: React.FormEvent) => {
@@ -306,20 +296,20 @@ export function LoginPage({
 
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
-        pendingVerification?: boolean;
-        cooldownSeconds?: number;
-        retryAfterSeconds?: number;
+        token?: string;
+        user?: { name?: string; email?: string; role?: string };
         error?: string;
       };
 
-      if (res.ok && data.ok && data.pendingVerification) {
-        setVerifyEmail(trimmedEmail);
-        setOtpCode('');
-        setVerifyInfo(null);
-        setResendStatus(null);
-        setError(null);
-        setResendCooldown(Math.max(1, Number(data.cooldownSeconds) || 60));
-        setCardView('verify-otp');
+      if (res.ok && data.ok && data.user?.email && data.token) {
+        onComplete({
+          mode: 'live',
+          name: (data.user.name ?? '').trim() || trimmedName,
+          email: data.user.email,
+          role: normalizeUserRole(data.user.role ?? signupRole),
+          authProvider: 'email',
+          sessionToken: data.token,
+        });
         return;
       }
 
@@ -329,12 +319,7 @@ export function LoginPage({
       }
 
       if (res.status === 429 || data.error === 'rate-limited') {
-        const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
-        setError(
-          waitSecs <= 60
-            ? 'Please wait for the 60-second cooldown before requesting another code.'
-            : 'Too many verification codes requested. Please try again later.'
-        );
+        setError('Too many sign-up attempts right now. Please try again later.');
         return;
       }
 
@@ -400,21 +385,6 @@ export function LoginPage({
         return;
       }
 
-      if (res.status === 403 || data.error === 'not-verified') {
-        const cooldown = Math.max(
-          1,
-          Number((data as { cooldownSeconds?: number }).cooldownSeconds) || 60
-        );
-        setVerifyEmail(trimmedEmail);
-        setOtpCode('');
-        setResendStatus(null);
-        setError(null);
-        setVerifyInfo('This account is not verified yet — we just sent you a fresh code.');
-        setResendCooldown(cooldown);
-        setCardView('verify-otp');
-        return;
-      }
-
       if (res.status === 401 || data.error === 'invalid') {
         setError('Email or password is wrong. Check both and try again.');
         return;
@@ -428,154 +398,19 @@ export function LoginPage({
     }
   };
 
-  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
+  const strengthBarColor =
+    passwordStrength.score === 3
+      ? 'bg-emerald-600 dark:bg-emerald-400'
+      : passwordStrength.score === 2
+        ? 'bg-amber-500 dark:bg-amber-400'
+        : 'bg-rose-500 dark:bg-rose-400';
 
-    const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
-    if (cleanCode.length !== 6) {
-      setError('Enter the 6-digit code from your email.');
-      otpInputRef.current?.focus();
-      return;
-    }
-
-    setError(null);
-    setIsSubmitting(true);
-
-    try {
-      const res = await fetch('/api/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: verifyEmail,
-          code: cleanCode,
-        }),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        token?: string;
-        user?: { name?: string; email?: string; role?: string };
-      };
-
-      if (res.ok && data.ok && data.user?.email && data.token) {
-        onComplete({
-          mode: 'live',
-          name: (data.user.name ?? '').trim() || data.user.email.split('@')[0],
-          email: data.user.email,
-          role: normalizeUserRole(data.user.role),
-          authProvider: 'email',
-          sessionToken: data.token,
-        });
-        return;
-      }
-
-      if (res.status === 401 || data.error === 'wrong-code') {
-        setError('That code is wrong — check and try again.');
-        otpInputRef.current?.focus();
-        return;
-      }
-
-      if (res.status === 400 || data.error === 'invalid-or-expired') {
-        setError(
-          'That code has expired or was used too many times — tap Resend code for a fresh one.'
-        );
-        return;
-      }
-
-      setError('We could not verify that code right now. Please try again in a moment.');
-    } catch {
-      setError('We could not reach the server. Please check your connection and try again.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleResendCode = async () => {
-    if (isResending || resendCooldown > 0 || !verifyEmail) return;
-    setIsResending(true);
-    setError(null);
-    setResendStatus(null);
-
-    try {
-      const res = await fetch('/api/resend-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: verifyEmail }),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        cooldownSeconds?: number;
-        retryAfterSeconds?: number;
-        error?: string;
-      };
-
-      if (res.ok) {
-        setOtpCode('');
-        setResendCooldown(Math.max(1, Number(data.cooldownSeconds) || 60));
-        setResendStatus('A new code is on its way.');
-        otpInputRef.current?.focus();
-      } else if (res.status === 429 || data.error === 'rate-limited') {
-        const waitSecs = Math.max(1, Number(data.retryAfterSeconds) || 60);
-        setResendCooldown(waitSecs);
-        setError(
-          waitSecs <= 60
-            ? 'Please wait for the 60-second cooldown before requesting another code.'
-            : 'Too many verification code requests. Please try again later.'
-        );
-      } else {
-        setError('We could not send a new code right now. Please try again in a moment.');
-      }
-    } catch {
-      setError('We could not reach the server. Please check your connection and try again.');
-    } finally {
-      setIsResending(false);
-    }
-  };
-
-  const handleForgotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-
-    const trimmedEmail = forgotEmail.trim().toLowerCase();
-    if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
-      setError('Please enter a valid email address.');
-      forgotEmailRef.current?.focus();
-      return;
-    }
-
-    setError(null);
-    setIsSubmitting(true);
-
-    try {
-      const res = await fetch('/api/forgot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail }),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-      };
-
-      if (res.ok && data.ok) {
-        setForgotMessage(
-          data.message ||
-            'If an account exists for that email, a reset link is on its way. It expires in 1 hour.'
-        );
-        setForgotSent(true);
-      } else {
-        setError('We could not send a reset link right now. Please try again in a moment.');
-      }
-    } catch {
-      setError('We could not reach the server. Please check your connection and try again.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  const strengthTextColor =
+    passwordStrength.score === 3
+      ? 'text-emerald-700 dark:text-emerald-300'
+      : passwordStrength.score === 2
+        ? 'text-amber-700 dark:text-amber-300'
+        : 'text-rose-700 dark:text-rose-300';
 
   return (
     <main>
@@ -600,15 +435,14 @@ export function LoginPage({
 
             <HeroBlock delay={0.06} y={8}>
               <p className="mt-3 sm:mt-4 type-body text-[var(--band-secondary)] text-balance">
-                Use Google in one click, or create a free email account with a quick verification
-                code.
+                Use Google in one click, or create a free email account with a password.
               </p>
             </HeroBlock>
           </div>
 
           {/* Centred sign-in card */}
           <div className="mt-7 sm:mt-9 max-w-[520px] mx-auto rounded-[24px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-6 sm:p-8 md:p-10">
-            {notice && cardView === 'auth' && !pendingGoogleUser && (
+            {notice && !pendingGoogleUser && (
               <div
                 role="status"
                 data-testid="login-gate-notice"
@@ -705,211 +539,6 @@ export function LoginPage({
                     Use a different account
                   </button>
                 </form>
-              </div>
-            ) : cardView === 'verify-otp' ? (
-              <div data-testid="otp-verification-view">
-                <p className="meta-key mb-2.5">Email Verification</p>
-                <h2 className="font-serif-display text-2xl sm:text-3xl text-[var(--band-display)] leading-snug">
-                  Check your email
-                </h2>
-                <p className="mt-2.5 text-sm sm:text-base text-[var(--band-secondary)] leading-relaxed">
-                  We sent a 6-digit code to{' '}
-                  <span className="font-medium text-[var(--band-fg)]">{verifyEmail}</span>. It
-                  expires in 10 minutes.
-                </p>
-
-                {verifyInfo && (
-                  <div
-                    role="status"
-                    className="mt-5 p-4 rounded-[12px] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] text-[var(--band-fg)] text-sm leading-relaxed"
-                  >
-                    {verifyInfo}
-                  </div>
-                )}
-
-                <form onSubmit={handleVerifyOtpSubmit} noValidate className="mt-6 space-y-5">
-                  <div>
-                    <label htmlFor="otp-code-input" className="block meta-key mb-2">
-                      6-digit code
-                    </label>
-                    <input
-                      ref={otpInputRef}
-                      id="otp-code-input"
-                      name="otp"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={otpCode}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                        setOtpCode(digits);
-                        if (error) setError(null);
-                      }}
-                      placeholder="000000"
-                      className="w-full h-14 px-4 rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-fg)] placeholder:text-[var(--band-muted)] text-center font-mono text-2xl tracking-[0.35em] tabular-nums"
-                    />
-                  </div>
-
-                  {error && (
-                    <p
-                      role="alert"
-                      data-testid="otp-error"
-                      className="text-sm text-[var(--band-fg)] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] rounded-[12px] p-4"
-                    >
-                      {error}
-                    </p>
-                  )}
-
-                  {resendStatus && (
-                    <p
-                      role="status"
-                      data-testid="otp-resend-status"
-                      className="text-sm text-[var(--band-fg)] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] rounded-[12px] p-4"
-                    >
-                      {resendStatus}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full h-13 px-6 rounded-full btn-invert-solid text-sm font-medium flex items-center justify-between cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group"
-                  >
-                    <span>{isSubmitting ? 'Verifying…' : 'Verify and sign in'}</span>
-                    <span
-                      aria-hidden="true"
-                      className="transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-1"
-                    >
-                      →
-                    </span>
-                  </button>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleResendCode}
-                      disabled={isResending || resendCooldown > 0}
-                      data-testid="resend-otp-button"
-                      className={`min-h-[44px] text-xs font-medium tabular-nums ${
-                        isResending || resendCooldown > 0
-                          ? 'text-[var(--band-muted)] cursor-not-allowed opacity-70'
-                          : 'text-[var(--band-fg)] link-slide cursor-pointer'
-                      }`}
-                    >
-                      {isResending
-                        ? 'Sending code…'
-                        : resendCooldown > 0
-                          ? `Resend code in ${resendCooldown}s`
-                          : 'Resend code'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardView('auth');
-                        setError(null);
-                        setResendStatus(null);
-                        setVerifyInfo(null);
-                        setResendCooldown(0);
-                      }}
-                      className="min-h-[44px] text-xs text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
-                    >
-                      Use a different email
-                    </button>
-                  </div>
-                </form>
-              </div>
-            ) : cardView === 'forgot' ? (
-              <div data-testid="forgot-password-view">
-                <p className="meta-key mb-2.5">Password Reset</p>
-                <h2 className="font-serif-display text-2xl sm:text-3xl text-[var(--band-display)] leading-snug">
-                  Forgot your password?
-                </h2>
-                <p className="mt-2.5 text-sm sm:text-base text-[var(--band-secondary)] leading-relaxed">
-                  Enter your account email and we will send you a link to set a new password.
-                </p>
-
-                {forgotSent ? (
-                  <div className="mt-6 space-y-5">
-                    <div
-                      role="status"
-                      data-testid="forgot-sent-status"
-                      className="p-4 rounded-[12px] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] text-[var(--band-fg)] text-sm leading-relaxed"
-                    >
-                      {forgotMessage}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardView('auth');
-                        setActiveTab('login');
-                        setForgotSent(false);
-                        setError(null);
-                      }}
-                      className="w-full h-12 px-5 rounded-full btn-invert-surface text-sm font-medium cursor-pointer"
-                    >
-                      Back to log in
-                    </button>
-                  </div>
-                ) : (
-                  <form onSubmit={handleForgotSubmit} noValidate className="mt-6 space-y-5">
-                    <div>
-                      <label htmlFor="forgot-email" className="block meta-key mb-2">
-                        Email
-                      </label>
-                      <input
-                        ref={forgotEmailRef}
-                        id="forgot-email"
-                        name="email"
-                        type="email"
-                        autoComplete="email"
-                        value={forgotEmail}
-                        onChange={(e) => {
-                          setForgotEmail(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="e.g. priya@company.in"
-                        className="w-full h-12 px-4 rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] text-[var(--band-fg)] placeholder:text-[var(--band-muted)] text-base"
-                      />
-                    </div>
-
-                    {error && (
-                      <p
-                        role="alert"
-                        className="text-sm text-[var(--band-fg)] bg-[var(--band-alt-2)] border border-[var(--line-hairline)] rounded-[12px] p-4"
-                      >
-                        {error}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="w-full h-13 px-6 rounded-full btn-invert-solid text-sm font-medium flex items-center justify-between cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group"
-                    >
-                      <span>{isSubmitting ? 'Sending link…' : 'Send reset link'}</span>
-                      <span
-                        aria-hidden="true"
-                        className="transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-1"
-                      >
-                        →
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardView('auth');
-                        setActiveTab('login');
-                        setError(null);
-                      }}
-                      className="w-full min-h-[44px] text-xs text-[var(--band-secondary)] hover:text-[var(--band-fg)] cursor-pointer"
-                    >
-                      Back to log in
-                    </button>
-                  </form>
-                )}
               </div>
             ) : (
               <>
@@ -1066,6 +695,7 @@ export function LoginPage({
                           name="new-password"
                           type={showSignupPassword ? 'text' : 'password'}
                           autoComplete="new-password"
+                          aria-describedby="signup-password-hints signup-no-reset-warning"
                           value={signupPassword}
                           onChange={(e) => {
                             setSignupPassword(e.target.value);
@@ -1086,6 +716,93 @@ export function LoginPage({
                             <Eye className="w-4 h-4" />
                           )}
                         </button>
+                      </div>
+
+                      {/* Live password strength meter + live checklist hints */}
+                      <div id="signup-password-hints" className="mt-2.5 space-y-2">
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className="flex-1 grid grid-cols-3 gap-1.5"
+                            aria-hidden="true"
+                          >
+                            {[1, 2, 3].map((segment) => (
+                              <span
+                                key={segment}
+                                className={`h-1.5 rounded-full transition-colors duration-200 ${
+                                  passwordStrength.score >= segment
+                                    ? strengthBarColor
+                                    : 'bg-[var(--band-alt-2)]'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          {signupPassword.length > 0 && (
+                            <span
+                              data-testid="password-strength-label"
+                              aria-live="polite"
+                              className={`text-xs font-medium shrink-0 ${strengthTextColor}`}
+                            >
+                              {passwordStrength.level}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs leading-relaxed text-[var(--band-muted)] flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                          <span
+                            className={`inline-flex items-center gap-1 transition-colors ${
+                              passwordStrength.hasMinLength
+                                ? 'text-[var(--band-fg)] font-medium'
+                                : ''
+                            }`}
+                          >
+                            {passwordStrength.hasMinLength && (
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            )}
+                            at least 8 characters
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`inline-flex items-center gap-1 transition-colors ${
+                              passwordStrength.hasLettersAndNumbers
+                                ? 'text-[var(--band-fg)] font-medium'
+                                : ''
+                            }`}
+                          >
+                            {passwordStrength.hasLettersAndNumbers && (
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            )}
+                            mix of letters and numbers
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`inline-flex items-center gap-1 transition-colors ${
+                              passwordStrength.hasSymbol
+                                ? 'text-[var(--band-fg)] font-medium'
+                                : ''
+                            }`}
+                          >
+                            {passwordStrength.hasSymbol && (
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            )}
+                            add a symbol for a stronger password
+                          </span>
+                        </p>
+                      </div>
+
+                      {/* Honest no-reset warning directly under the password field */}
+                      <div
+                        id="signup-no-reset-warning"
+                        data-testid="no-reset-warning"
+                        className="mt-3 p-3.5 rounded-[12px] bg-amber-500/10 border border-amber-600/30 dark:bg-amber-400/10 dark:border-amber-400/30 flex items-start gap-2.5"
+                      >
+                        <AlertTriangle
+                          className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <p className="text-xs leading-relaxed text-[var(--band-fg)]">
+                          Do not forget your password. AutoAnalyst has NO password reset — if you
+                          lose it, you lose your account and all data saved in this browser.
+                        </p>
                       </div>
                     </div>
 
@@ -1173,23 +890,9 @@ export function LoginPage({
                     </div>
 
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <label htmlFor="login-password" className="block meta-key">
-                          Password
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setForgotEmail(loginEmail.trim());
-                            setForgotSent(false);
-                            setError(null);
-                            setCardView('forgot');
-                          }}
-                          className="text-xs text-[var(--band-secondary)] hover:text-[var(--band-fg)] link-slide cursor-pointer"
-                        >
-                          Forgot password?
-                        </button>
-                      </div>
+                      <label htmlFor="login-password" className="block meta-key mb-2">
+                        Password
+                      </label>
                       <div className="relative">
                         <input
                           ref={loginPasswordRef}
@@ -1218,6 +921,12 @@ export function LoginPage({
                           )}
                         </button>
                       </div>
+                      <p
+                        data-testid="login-no-reset-note"
+                        className="mt-2 text-xs text-[var(--band-muted)] leading-relaxed"
+                      >
+                        No password reset — lost passwords cannot be recovered.
+                      </p>
                     </div>
 
                     {error && (

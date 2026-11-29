@@ -3,26 +3,20 @@ import {
   createSqlClient,
   enforcePostSecurity,
   ensureUsersSchema,
-  generateOtpCode,
   getClientIp,
   getDatabaseUrl,
-  getResendApiKey,
   LOGIN_IP_EMAIL_MAX_PER_15M,
   LOGIN_LOCK_DURATION_MS,
   LOGIN_MAX_FAILED_ATTEMPTS,
   logSecurityEvent,
   normalizeEmail,
   normalizeRole,
-  OTP_RESEND_COOLDOWN_SECONDS,
-  OTP_TTL_MS,
   parseJsonBody,
   resolveSessionSecret,
-  sendOtpEmail,
-  sha256Hex,
   signSessionToken,
   verifyPassword,
 } from './_lib/auth.js';
-import type { ApiRequest, ApiResponse, FetchLike, SqlExecutor } from './_lib/auth.js';
+import type { ApiRequest, ApiResponse, SqlExecutor } from './_lib/auth.js';
 
 export async function handleLogin(
   req: ApiRequest,
@@ -30,9 +24,6 @@ export async function handleLogin(
   deps?: {
     sql?: SqlExecutor;
     sessionSecret?: string | null;
-    resendApiKey?: string | null;
-    fetchImpl?: FetchLike;
-    generateOtp?: () => string;
     nowMs?: () => number;
   }
 ): Promise<void> {
@@ -93,7 +84,6 @@ export async function handleLogin(
         email,
         role,
         password_hash,
-        email_verified,
         failed_login_attempts,
         login_locked_until
       FROM users
@@ -108,7 +98,6 @@ export async function handleLogin(
           email: string;
           role?: string | null;
           password_hash?: string | null;
-          email_verified?: boolean | null;
           failed_login_attempts?: number | null;
           login_locked_until?: string | Date | null;
         }
@@ -163,45 +152,13 @@ export async function handleLogin(
       return;
     }
 
-    if (user.email_verified !== true) {
-      const plainCode = (deps?.generateOtp ?? generateOtpCode)();
-      const otpHash = sha256Hex(plainCode);
-      const otpExpires = new Date(nowMs + OTP_TTL_MS).toISOString();
-
-      await sql`
-        UPDATE users
-        SET
-          failed_login_attempts = 0,
-          login_locked_until = null,
-          otp_hash = ${otpHash},
-          otp_expires = ${otpExpires},
-          otp_attempts = 0,
-          last_seen = now()
-        WHERE id = ${user.id}
-      `;
-
-      const resendApiKey =
-        deps && 'resendApiKey' in deps ? deps.resendApiKey : getResendApiKey();
-      const sent = await sendOtpEmail(resendApiKey, email, plainCode, deps?.fetchImpl);
-      if (!sent) {
-        // eslint-disable-next-line no-console
-        console.error('[auth/login] Unverified login OTP email not delivered (best-effort)');
-      }
-
-      logSecurityEvent('login_failed', { email, ip, reason: 'not-verified' });
-      res.status(403).json({
-        ok: false,
-        error: 'not-verified',
-        cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
-      });
-      return;
-    }
-
+    // Legacy email_verified flag no longer blocks logins for existing password accounts
     await sql`
       UPDATE users
       SET
         failed_login_attempts = 0,
         login_locked_until = null,
+        email_verified = true,
         last_seen = now()
       WHERE id = ${user.id}
     `;
