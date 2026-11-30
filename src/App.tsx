@@ -64,9 +64,6 @@ const GuidesPage = lazy(() =>
 const LoginPage = lazy(() =>
   import('./components/LoginPage').then((m) => ({ default: m.LoginPage }))
 );
-const ResetPasswordPage = lazy(() =>
-  import('./components/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
-);
 const NotFoundPage = lazy(() =>
   import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
@@ -505,7 +502,7 @@ export default function App() {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else if (next.kind !== 'login' && next.kind !== 'reset-password' && next.kind !== 'not-found') {
+      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -537,7 +534,6 @@ export default function App() {
         setActiveNav('guides');
       } else if (
         nextRoute.kind !== 'login' &&
-        nextRoute.kind !== 'reset-password' &&
         nextRoute.kind !== 'not-found'
       ) {
         setActiveNav('home');
@@ -720,7 +716,6 @@ export default function App() {
       const destRoute = parsePublicRoute(target.pathname);
       if (
         destRoute.kind !== 'login' &&
-        destRoute.kind !== 'reset-password' &&
         destRoute.kind !== 'not-found'
       ) {
         syncHistoryPath(target.pathname, true);
@@ -1270,9 +1265,7 @@ export default function App() {
       ? `not-found-${publicRoute.pathname}`
       : publicRoute.kind === 'login'
         ? 'login'
-        : publicRoute.kind === 'reset-password'
-          ? 'reset-password'
-          : publicRoute.kind === 'tool'
+        : publicRoute.kind === 'tool'
             ? `tool-${publicRoute.toolId}`
             : publicRoute.kind === 'guides-index'
               ? 'guides-index'
@@ -1312,8 +1305,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         activeNav={
           publicRoute.kind === 'not-found' ||
-          publicRoute.kind === 'login' ||
-          publicRoute.kind === 'reset-password'
+          publicRoute.kind === 'login'
             ? null
             : activeNav
         }
@@ -1365,6 +1357,7 @@ export default function App() {
                 onResetOverrides={handleResetOverrides}
                 isGuestMode={isLiveGuest}
                 onGuestSignIn={handleGuestSignIn}
+                onGuestGateSignIn={handleGuestSignIn}
                 onGuestExportAttempt={handleGuestExportAttempt}
                 historyMeta={activeHistoryMeta}
                 onOpenHistory={handleOpenHistoryFromReport}
@@ -1395,12 +1388,6 @@ export default function App() {
                     onOpenPrivacy={() => handleNavigate('privacy')}
                     onComplete={handleLoginComplete}
                   />
-                </Suspense>
-              )}
-
-              {publicRoute.kind === 'reset-password' && (
-                <Suspense fallback={<LazyRouteFallback />}>
-                  <ResetPasswordPage onGoToLogin={() => openLoginPage()} />
                 </Suspense>
               )}
 
