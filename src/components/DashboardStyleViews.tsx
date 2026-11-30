@@ -945,6 +945,7 @@ interface PresentDashboardViewProps {
   guestScrollGate?: boolean;
   onGuestGateSignIn?: (method: 'google' | 'email') => void;
   exportsDisabledReason?: string;
+  isActive?: boolean;
 }
 
 export const PresentDashboardView = memo(function PresentDashboardView({
@@ -958,6 +959,7 @@ export const PresentDashboardView = memo(function PresentDashboardView({
   guestScrollGate = false,
   onGuestGateSignIn,
   exportsDisabledReason,
+  isActive = true,
 }: PresentDashboardViewProps) {
   const { sections } = prefs;
   const [slideIdx, setSlideIdx] = useState(0);
@@ -1310,6 +1312,7 @@ export const PresentDashboardView = memo(function PresentDashboardView({
   }, [slides.length, slideIdx]);
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
@@ -1328,7 +1331,7 @@ export const PresentDashboardView = memo(function PresentDashboardView({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [slides.length, onExitPresent]);
+  }, [isActive, slides.length, onExitPresent]);
 
   const presentOverlay = (
     <div
@@ -1458,6 +1461,10 @@ export const PresentDashboardView = memo(function PresentDashboardView({
       </div>
     </div>
   );
+
+  if (!isActive) {
+    return null;
+  }
 
   return (
     <div>

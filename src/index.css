@@ -50,9 +50,8 @@
   --atmos-muted: #8E8A82;
   --atmos-line: rgba(247, 243, 234, 0.14);
 
-  /* Floating pill tokens (readable over aurora, dark, AND light — static frosted surface for 60fps scroll) */
-  --pill-bg: rgba(252, 252, 254, 0.92);
-  --pill-bg-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 246, 250, 0.90) 100%);
+  /* Floating pill tokens (readable over aurora, dark, AND light) */
+  --pill-bg: rgba(252, 252, 254, 0.78);
   --pill-fg: #111114;
   --pill-muted: #52525B;
   --pill-border: rgba(17, 17, 20, 0.11);
@@ -98,8 +97,7 @@
   --atmos-line: rgba(247, 243, 234, 0.14);
 
   /* Floating pill tokens on dark */
-  --pill-bg: rgba(20, 20, 26, 0.90);
-  --pill-bg-sheen: linear-gradient(180deg, rgba(30, 30, 38, 0.94) 0%, rgba(18, 18, 24, 0.90) 100%);
+  --pill-bg: rgba(20, 20, 26, 0.78);
   --pill-fg: #F5F2EA;
   --pill-muted: #B0AEB8;
   --pill-border: rgba(245, 242, 234, 0.14);
@@ -171,13 +169,6 @@
   color: var(--band-fg);
 }
 
-/* Applied for one paint frame during Dark/Light toggle so hover transitions never wash out buttons mid-switch */
-html.theme-instant *,
-html.theme-instant *::before,
-html.theme-instant *::after {
-  transition: none !important;
-}
-
 /* ==========================================================================
    IRIDESCENT AURORA GRADIENTS (Light pastel swirls & Deep dim dark aurora)
    ========================================================================== */
@@ -234,11 +225,6 @@ html.theme-instant *::after {
     radial-gradient(46% 48% at 26% 78%, rgba(250, 206, 230, 0.82) 0%, rgba(250, 206, 230, 0.34) 38%, rgba(250, 206, 230, 0) 72%),
     radial-gradient(44% 46% at 52% 30%, rgba(182, 240, 248, 0.74) 0%, rgba(182, 240, 248, 0.28) 38%, rgba(182, 240, 248, 0) 72%);
   animation: auroraDriftTwo 26s ease-in-out 0.7s infinite;
-}
-
-.aurora-hero--paused::before,
-.aurora-hero--paused::after {
-  animation-play-state: paused;
 }
 
 .dark .aurora-hero {
@@ -309,21 +295,19 @@ html.theme-instant *::after {
 }
 
 /* ==========================================================================
-   FLOATING FROSTED PILLS (Header Navigation — zero per-frame backdrop blur lag)
+   FLOATING TRANSLUCENT GLASS PILLS (Header Navigation)
    ========================================================================== */
 .nav-pill-glass {
   background-color: var(--pill-bg);
-  background-image: var(--pill-bg-sheen);
   color: var(--pill-fg);
   border: 1px solid var(--pill-border);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
   box-shadow: var(--pill-shadow);
   transition:
-    opacity 140ms var(--ease-editorial),
-    transform 100ms var(--ease-editorial);
-}
-
-.nav-pill-glass:active:not(:disabled) {
-  transform: scale(0.98);
+    background-color 320ms var(--ease-editorial),
+    color 320ms var(--ease-editorial),
+    border-color 320ms var(--ease-editorial);
 }
 
 .nav-pill-solid {
@@ -331,18 +315,14 @@ html.theme-instant *::after {
   color: var(--pill-solid-fg);
   box-shadow: var(--pill-shadow);
   transition:
-    background-color 180ms var(--ease-editorial),
-    color 180ms var(--ease-editorial),
-    transform 100ms var(--ease-editorial);
+    background-color 300ms var(--ease-editorial),
+    color 300ms var(--ease-editorial),
+    transform 300ms var(--ease-editorial);
 }
 
 .nav-pill-solid:hover {
   background-color: var(--pill-solid-hover);
   transform: translateY(-1px);
-}
-
-.nav-pill-solid:active:not(:disabled) {
-  transform: scale(0.98);
 }
 
 /* ==========================================================================
@@ -374,18 +354,19 @@ html.theme-instant *::after {
 }
 
 /* ==========================================================================
-   EDITORIAL HOVERS & INSTANT TACTILE BUTTON FEEDBACK (theme switch is instant)
+   EDITORIAL HOVERS
    ========================================================================== */
+
 .btn-invert-solid {
   background-color: var(--band-inv-bg);
   color: var(--band-inv-fg);
   border: 1px solid transparent;
   transition:
-    background-color 180ms var(--ease-editorial),
-    color 180ms var(--ease-editorial),
-    border-color 180ms var(--ease-editorial),
-    transform 90ms var(--ease-editorial),
-    opacity 160ms var(--ease-editorial);
+    background-color 300ms var(--ease-editorial),
+    color 300ms var(--ease-editorial),
+    border-color 300ms var(--ease-editorial),
+    transform 300ms var(--ease-editorial),
+    opacity 260ms var(--ease-editorial);
 }
 
 .btn-invert-solid:hover:not(:disabled) {
@@ -394,20 +375,15 @@ html.theme-instant *::after {
   border-color: var(--band-fg);
 }
 
-.btn-invert-solid:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
 .btn-invert-subtle {
   background-color: var(--band-alt);
   color: var(--band-fg);
   border: 1px solid var(--line-hairline);
   transition:
-    background-color 180ms var(--ease-editorial),
-    color 180ms var(--ease-editorial),
-    border-color 180ms var(--ease-editorial),
-    transform 90ms var(--ease-editorial),
-    opacity 160ms var(--ease-editorial);
+    background-color 300ms var(--ease-editorial),
+    color 300ms var(--ease-editorial),
+    border-color 300ms var(--ease-editorial),
+    opacity 260ms var(--ease-editorial);
 }
 
 .btn-invert-subtle:hover:not(:disabled) {
@@ -416,30 +392,21 @@ html.theme-instant *::after {
   border-color: var(--band-inv-bg);
 }
 
-.btn-invert-subtle:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
 .btn-invert-surface {
   background-color: var(--band-bg);
   color: var(--band-fg);
   border: 1px solid var(--line-hairline);
   transition:
-    background-color 180ms var(--ease-editorial),
-    color 180ms var(--ease-editorial),
-    border-color 180ms var(--ease-editorial),
-    transform 90ms var(--ease-editorial),
-    opacity 160ms var(--ease-editorial);
+    background-color 300ms var(--ease-editorial),
+    color 300ms var(--ease-editorial),
+    border-color 300ms var(--ease-editorial),
+    opacity 260ms var(--ease-editorial);
 }
 
 .btn-invert-surface:hover:not(:disabled) {
   background-color: var(--band-inv-bg);
   color: var(--band-inv-fg);
   border-color: var(--band-inv-bg);
-}
-
-.btn-invert-surface:active:not(:disabled) {
-  transform: scale(0.985);
 }
 
 /* Interactive rounded card hover lift + inversion */
@@ -853,7 +820,60 @@ html.theme-instant *::after {
   animation: accordionOpen 280ms var(--ease-editorial) both;
 }
 
-@keyframes chartFadeIn {
+/* ==========================================================================
+   MOBILE NAVIGATION ANIMATION (phone widths <md only; compositor-only motion)
+   ========================================================================== */
+.hamburger-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.hamburger-bar {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 1.5px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hamburger-bar-top {
+  transform: translate3d(0, -4.5px, 0) rotate(0deg);
+}
+
+.hamburger-bar-mid {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.hamburger-bar-bot {
+  transform: translate3d(0, 4.5px, 0) rotate(0deg);
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-top {
+  transform: translate3d(0, 0, 0) rotate(45deg);
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-mid {
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.hamburger-icon[data-open="true"] .hamburger-bar-bot {
+  transform: translate3d(0, 0, 0) rotate(-45deg);
+}
+
+@keyframes mobileBackdropIn {
   from {
     opacity: 0;
   }
@@ -862,22 +882,147 @@ html.theme-instant *::after {
   }
 }
 
-@keyframes chartScaleXIn {
+@keyframes mobileBackdropOut {
   from {
-    transform: scaleX(0);
+    opacity: 1;
   }
   to {
-    transform: scaleX(1);
+    opacity: 0;
   }
 }
 
-.animate-chart-enter {
-  animation: chartFadeIn 320ms var(--ease-editorial) both;
+@keyframes mobilePanelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
-.animate-bar-grow-x {
-  transform-origin: left center;
-  animation: chartScaleXIn 460ms var(--ease-editorial) both;
+@keyframes mobilePanelOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale(0.985);
+  }
+}
+
+@keyframes mobileLinkIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mobile-nav-backdrop {
+  background-color: rgba(17, 17, 20, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  will-change: opacity;
+}
+
+.dark .mobile-nav-backdrop {
+  background-color: rgba(5, 5, 8, 0.56);
+}
+
+.mobile-nav-backdrop[data-state="open"] {
+  animation: mobileBackdropIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mobile-nav-backdrop[data-state="closing"] {
+  animation: mobileBackdropOut 240ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.mobile-nav-panel {
+  background-color: rgba(252, 252, 254, 0.92);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.dark .mobile-nav-panel {
+  background-color: rgba(20, 20, 26, 0.92);
+}
+
+.mobile-nav-panel[data-state="open"] {
+  animation: mobilePanelIn 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mobile-nav-panel[data-state="closing"] {
+  animation: mobilePanelOut 240ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.mobile-nav-panel[data-state="open"] .mobile-nav-item {
+  animation: mobileLinkIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-0 { animation-delay: 65ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-1 { animation-delay: 130ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-2 { animation-delay: 195ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-3 { animation-delay: 260ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-4 { animation-delay: 325ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-5 { animation-delay: 390ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-6 { animation-delay: 455ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-7 { animation-delay: 520ms; }
+.mobile-nav-panel[data-state="open"] .mobile-nav-delay-8 { animation-delay: 585ms; }
+
+/* ==========================================================================
+   THEME TOGGLE ICON MORPH (Moon <-> Sun rotate + scale + fade)
+   ========================================================================== */
+.theme-toggle-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+}
+
+.theme-toggle-glyph {
+  position: absolute;
+  inset: 0;
+  width: 19px;
+  height: 19px;
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+
+.theme-toggle-moon[data-active="true"] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.theme-toggle-moon[data-active="false"] {
+  opacity: 0;
+  transform: rotate(-75deg) scale(0.55);
+}
+
+.theme-toggle-sun[data-active="true"] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.theme-toggle-sun[data-active="false"] {
+  opacity: 0;
+  transform: rotate(75deg) scale(0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -885,6 +1030,13 @@ html.theme-instant *::after {
   .aurora-hero::after {
     animation: none !important;
   }
+
+  .mobile-nav-backdrop,
+  .mobile-nav-panel,
+  .mobile-nav-panel[data-state="open"] .mobile-nav-item {
+    animation: none !important;
+  }
+
 
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

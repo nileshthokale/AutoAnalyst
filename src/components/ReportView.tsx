@@ -75,6 +75,7 @@ interface ReportViewProps {
   onGuestExportAttempt?: () => void;
   historyMeta?: HistoryViewMeta | null;
   onOpenHistory?: () => void;
+  isActive?: boolean;
 }
 
 export const ReportView = memo(function ReportView({
@@ -89,6 +90,7 @@ export const ReportView = memo(function ReportView({
   onGuestExportAttempt,
   historyMeta = null,
   onOpenHistory,
+  isActive = true,
 }: ReportViewProps) {
   const [prefs, setPrefs] = useState<DashboardPreferences>(() => loadDashboardPreferences());
   const lastNonPresentStyleRef = useRef<DashboardStyle>(
@@ -255,6 +257,7 @@ export const ReportView = memo(function ReportView({
             guestScrollGate={isSampleGuestGateActive}
             onGuestGateSignIn={handleGateSignIn}
             exportsDisabledReason={exportsDisabledReason}
+            isActive={isActive}
           />
         </Suspense>
       </main>

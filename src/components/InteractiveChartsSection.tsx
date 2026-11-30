@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { buildChartTakeaway } from '../engine/dashboardPrefs';
 import {
   computeNiceTicks,
@@ -7,7 +8,7 @@ import {
   formatMeasure,
 } from '../engine/formatters';
 import type { AnalysisReport, ChartDataPoint, ChartSpec } from '../engine/types';
-import { ScrollReveal } from './MotionPrimitives';
+import { EDITORIAL_EASE, ScrollReveal, VIEWPORT_ONCE } from './MotionPrimitives';
 
 interface InteractiveChartsSectionProps {
   report: AnalysisReport;
@@ -51,31 +52,6 @@ export const InteractiveChartCard = memo(function InteractiveChartCard({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [customReadout, setCustomReadout] = useState<string | null>(null);
   const [pngState, setPngState] = useState<'idle' | 'saving' | 'done'>('idle');
-  const [shouldRenderVisual, setShouldRenderVisual] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') return true;
-    return index < 2;
-  });
-  const visualHostRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (shouldRenderVisual) return;
-    const node = visualHostRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setShouldRenderVisual(true);
-      return;
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShouldRenderVisual(true);
-          io.disconnect();
-        }
-      },
-      { rootMargin: '280px 0px' }
-    );
-    io.observe(node);
-    return () => io.disconnect();
-  }, [shouldRenderVisual]);
 
   const hoveredPoint: ChartDataPoint | null =
     hoveredIdx !== null && chart.data[hoveredIdx] ? chart.data[hoveredIdx] : null;
@@ -180,62 +156,53 @@ export const InteractiveChartCard = memo(function InteractiveChartCard({
           )}
         </div>
 
-        <div ref={visualHostRef} className="mt-4 sm:mt-5 min-h-[196px]">
-          {shouldRenderVisual ? (
-            <div className="animate-chart-enter">
-              {chart.kind === 'line_trend' && (
-                <LineTrendChart
-                  chart={chart}
-                  hoveredIdx={hoveredIdx}
-                  onHover={setHoveredIdx}
-                  onTap={handleTap}
-                />
-              )}
-              {chart.kind === 'ranked_bar' && (
-                <RankedBarChart
-                  chart={chart}
-                  hoveredIdx={hoveredIdx}
-                  onHover={setHoveredIdx}
-                  onTap={handleTap}
-                />
-              )}
-              {(chart.kind === 'bar' ||
-                chart.kind === 'ordered_bar' ||
-                chart.kind === 'histogram') && (
-                <VerticalBarChart
-                  chart={chart}
-                  hoveredIdx={hoveredIdx}
-                  onHover={setHoveredIdx}
-                  onTap={handleTap}
-                />
-              )}
-              {chart.kind === 'scatter' && (
-                <ScatterChart
-                  chart={chart}
-                  hoveredIdx={hoveredIdx}
-                  onHover={setHoveredIdx}
-                  onTap={handleTap}
-                />
-              )}
-              {chart.kind === 'box_plot' && (
-                <BoxPlotChart chart={chart} onReadout={setCustomReadout} />
-              )}
-              {chart.kind === 'correlation_heatmap' && (
-                <CorrelationHeatmapChart chart={chart} onReadout={setCustomReadout} />
-              )}
-              {chart.kind === 'donut' && (
-                <DonutChart
-                  chart={chart}
-                  hoveredIdx={hoveredIdx}
-                  onHover={setHoveredIdx}
-                  onTap={handleTap}
-                />
-              )}
-            </div>
-          ) : (
-            <div
-              aria-hidden="true"
-              className="w-full min-h-[196px] rounded-[12px] bg-[var(--band-bg)]/50 border border-[var(--line-hairline)]/60"
+        <div className="mt-4 sm:mt-5">
+          {chart.kind === 'line_trend' && (
+            <LineTrendChart
+              chart={chart}
+              hoveredIdx={hoveredIdx}
+              onHover={setHoveredIdx}
+              onTap={handleTap}
+            />
+          )}
+          {chart.kind === 'ranked_bar' && (
+            <RankedBarChart
+              chart={chart}
+              hoveredIdx={hoveredIdx}
+              onHover={setHoveredIdx}
+              onTap={handleTap}
+            />
+          )}
+          {(chart.kind === 'bar' ||
+            chart.kind === 'ordered_bar' ||
+            chart.kind === 'histogram') && (
+            <VerticalBarChart
+              chart={chart}
+              hoveredIdx={hoveredIdx}
+              onHover={setHoveredIdx}
+              onTap={handleTap}
+            />
+          )}
+          {chart.kind === 'scatter' && (
+            <ScatterChart
+              chart={chart}
+              hoveredIdx={hoveredIdx}
+              onHover={setHoveredIdx}
+              onTap={handleTap}
+            />
+          )}
+          {chart.kind === 'box_plot' && (
+            <BoxPlotChart chart={chart} onReadout={setCustomReadout} />
+          )}
+          {chart.kind === 'correlation_heatmap' && (
+            <CorrelationHeatmapChart chart={chart} onReadout={setCustomReadout} />
+          )}
+          {chart.kind === 'donut' && (
+            <DonutChart
+              chart={chart}
+              hoveredIdx={hoveredIdx}
+              onHover={setHoveredIdx}
+              onTap={handleTap}
             />
           )}
         </div>
@@ -269,6 +236,7 @@ function LineTrendChart({
   onHover: (idx: number | null) => void;
   onTap: (idx: number) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const w = 520;
   const h = 224;
   const padL = 62;
@@ -356,15 +324,28 @@ function LineTrendChart({
         </g>
       ))}
 
-      {areaPath && <path d={areaPath} fill={`url(#${areaGradId})`} />}
+      {areaPath && (
+        <motion.path
+          d={areaPath}
+          fill={`url(#${areaGradId})`}
+          initial={prefersReduced ? false : { opacity: 0 }}
+          whileInView={{ opacity: 1 }}
+          viewport={VIEWPORT_ONCE}
+          transition={{ duration: 0.7, delay: 0.2, ease: EDITORIAL_EASE }}
+        />
+      )}
 
-      <path
+      <motion.path
         d={linePath}
         fill="none"
         stroke={`url(#${strokeGradId})`}
         strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
+        initial={prefersReduced ? false : { pathLength: 0 }}
+        whileInView={{ pathLength: 1 }}
+        viewport={VIEWPORT_ONCE}
+        transition={{ duration: 0.85, ease: EDITORIAL_EASE }}
       />
 
       {points.map((p) => {
@@ -380,13 +361,21 @@ function LineTrendChart({
             className="cursor-pointer"
           >
             <rect x={p.x - 18} y={p.y - 18} width="36" height="36" fill="transparent" />
-            <circle
+            <motion.circle
               cx={p.x}
               cy={p.y}
               r={r}
               fill={active ? 'var(--band-chart-secondary)' : 'var(--band-alt)'}
               stroke={active ? 'var(--band-chart-secondary)' : 'var(--band-chart-primary)'}
               strokeWidth="2.2"
+              initial={prefersReduced ? false : { opacity: 0 }}
+              whileInView={{ opacity: 1 }}
+              viewport={VIEWPORT_ONCE}
+              transition={{
+                duration: 0.32,
+                delay: 0.22 + Math.min(0.35, p.idx * 0.04),
+                ease: EDITORIAL_EASE,
+              }}
             />
             <text
               x={p.x}
@@ -415,6 +404,7 @@ function RankedBarChart({
   onHover: (idx: number | null) => void;
   onTap: (idx: number) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const maxVal = Math.max(...chart.data.map((d) => d.value), 1);
 
   return (
@@ -464,13 +454,17 @@ function RankedBarChart({
             </div>
             {/* Rounded pastel aurora bar track */}
             <div className="h-3 w-full rounded-full bg-[var(--band-chart-track)] overflow-hidden">
-              <div
+              <motion.div
+                initial={prefersReduced ? false : { scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={VIEWPORT_ONCE}
+                transition={{ duration: 0.62, delay: idx * 0.05, ease: EDITORIAL_EASE }}
                 style={{
                   width: `${pct}%`,
-                  animationDelay: `${Math.min(200, idx * 35)}ms`,
+                  transformOrigin: 'left center',
                   backgroundColor: barColor,
                 }}
-                className="h-full rounded-full animate-bar-grow-x transition-colors duration-200"
+                className="h-full rounded-full transition-colors duration-200"
               />
             </div>
           </button>
@@ -491,6 +485,7 @@ function VerticalBarChart({
   onHover: (idx: number | null) => void;
   onTap: (idx: number) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const w = 520;
   const h = 230;
   const padL = 44;
@@ -566,13 +561,18 @@ function VerticalBarChart({
           >
             <rect x={x} y={padT} width={barW} height={plotH} fill="transparent" />
             {bh > 0 && (
-              <rect
+              <motion.rect
                 x={x}
                 y={y}
                 width={barW}
                 height={bh}
                 rx={4}
+                initial={prefersReduced ? false : { opacity: 0, scaleY: 0 }}
+                whileInView={{ opacity: 1, scaleY: 1 }}
+                viewport={VIEWPORT_ONCE}
+                transition={{ duration: 0.56, delay: idx * 0.04, ease: EDITORIAL_EASE }}
                 style={{
+                  transformOrigin: `${x + barW / 2}px ${padT + plotH}px`,
                   fill: active
                     ? 'var(--band-chart-secondary)'
                     : isPeak
@@ -617,6 +617,7 @@ function ScatterChart({
   onHover: (idx: number | null) => void;
   onTap: (idx: number) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const w = 520;
   const h = 224;
   const padL = 54;
@@ -719,12 +720,19 @@ function ScatterChart({
             className="cursor-pointer"
           >
             <circle cx={cx} cy={cy} r={16} fill="transparent" />
-            <circle
+            <motion.circle
               cx={cx}
               cy={cy}
               r={r}
               fill={active ? 'var(--band-chart-secondary)' : 'var(--band-chart-primary)'}
-              fillOpacity={active ? 1 : 0.72}
+              initial={prefersReduced ? false : { opacity: 0 }}
+              whileInView={{ opacity: active ? 1 : 0.7 }}
+              viewport={VIEWPORT_ONCE}
+              transition={{
+                duration: 0.35,
+                delay: Math.min(0.32, idx * 0.008),
+                ease: EDITORIAL_EASE,
+              }}
             />
           </g>
         );
@@ -740,6 +748,7 @@ function BoxPlotChart({
   chart: ChartSpec;
   onReadout: (text: string | null) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const bp = chart.boxPlot;
   if (!bp) return null;
 
@@ -876,7 +885,7 @@ function BoxPlotChart({
         }}
         onClick={() => onReadout(`Middle 50% (Q1–Q3) · ${fmtExact(bp.q1)} to ${fmtExact(bp.q3)}`)}
       >
-        <rect
+        <motion.rect
           x={xQ1}
           y={cy - boxH / 2}
           width={Math.max(4, xQ3 - xQ1)}
@@ -886,6 +895,10 @@ function BoxPlotChart({
           fillOpacity={0.22}
           stroke="var(--band-chart-primary)"
           strokeWidth="2.2"
+          initial={prefersReduced ? false : { opacity: 0 }}
+          whileInView={{ opacity: 1 }}
+          viewport={VIEWPORT_ONCE}
+          transition={{ duration: 0.5, ease: EDITORIAL_EASE }}
         />
       </g>
 

@@ -1296,6 +1296,8 @@ export default function App() {
     showPreloader &&
     (effectiveStep === 'upload' || effectiveStep === 'signin');
 
+  const isDashboardActive = publicRoute.kind === 'app' && effectiveStep === 'dashboard';
+
   return (
     <div className="min-h-screen flex flex-col band-primary">
       {isFirstHomePreloader && <Preloader onComplete={handlePreloaderComplete} />}
@@ -1346,8 +1348,8 @@ export default function App() {
         {/* Persistent cached ReportView: stays mounted while visiting History/Home so returning to Dashboard is instant with zero re-computation or remounting */}
         {report && (
           <div
-            hidden={!(publicRoute.kind === 'app' && effectiveStep === 'dashboard')}
-            aria-hidden={!(publicRoute.kind === 'app' && effectiveStep === 'dashboard') || undefined}
+            hidden={!isDashboardActive}
+            aria-hidden={!isDashboardActive || undefined}
           >
             <Suspense fallback={<LazyRouteFallback />}>
               <ReportView
@@ -1362,12 +1364,13 @@ export default function App() {
                 historyMeta={activeHistoryMeta}
                 onOpenHistory={handleOpenHistoryFromReport}
                 onAnalyseNewFile={handleAnalyseNewFileFromReport}
+                isActive={isDashboardActive}
               />
             </Suspense>
           </div>
         )}
 
-        {!(publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report) && (
+        {!(isDashboardActive && report) && (
           <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
               {publicRoute.kind === 'not-found' && (
                 <Suspense fallback={<LazyRouteFallback />}>
