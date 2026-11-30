@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { DashboardPreferences } from '../engine/dashboardPrefs';
 import { formatIndianNumber } from '../engine/formatters';
 import type { AnalysisReport } from '../engine/types';
 import { formatMobileSamplingNotice } from '../engine/uploadLimits';
-import { EDITORIAL_EASE, ScrollReveal } from './MotionPrimitives';
+import { ScrollReveal } from './MotionPrimitives';
 
 interface DownloadsSectionProps {
   report: AnalysisReport;
@@ -17,7 +16,7 @@ interface DownloadsSectionProps {
 
 type DownloadAction = 'csv' | 'html' | 'pdf' | 'zip' | 'powerbi';
 
-export function DownloadsSection({
+export const DownloadsSection = memo(function DownloadsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '07',
@@ -305,33 +304,27 @@ export function DownloadsSection({
       </div>
 
       {/* Rounded floating toast confirmation */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            role="status"
-            aria-live="polite"
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.32, ease: EDITORIAL_EASE }}
-            className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:bottom-6 sm:right-6 z-50 sm:max-w-sm rounded-[18px] atmospheric-panel p-5 sm:p-6 flex items-start justify-between gap-4 sm:gap-5 shadow-2xl"
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:bottom-6 sm:right-6 z-50 sm:max-w-sm rounded-[18px] atmospheric-panel p-5 sm:p-6 flex items-start justify-between gap-4 sm:gap-5 shadow-2xl animate-toast-in"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="meta-key text-[#9E9990]">Export Confirmed</p>
+            <p className="text-base text-[#F7F3EA] mt-1">{toast.title}</p>
+            <p className="text-xs text-[#C5C0B5] mt-2 break-all">{toast.detail}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="min-h-[44px] xl:min-h-0 text-xs px-3.5 xl:px-2.5 py-2 xl:py-1 rounded-full bg-white/10 text-[#F7F3EA] hover:bg-white/20 transition-colors shrink-0 cursor-pointer"
           >
-            <div className="min-w-0 flex-1">
-              <p className="meta-key text-[#9E9990]">Export Confirmed</p>
-              <p className="text-base text-[#F7F3EA] mt-1">{toast.title}</p>
-              <p className="text-xs text-[#C5C0B5] mt-2 break-all">{toast.detail}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="Dismiss notification"
-              className="min-h-[44px] xl:min-h-0 text-xs px-3.5 xl:px-2.5 py-2 xl:py-1 rounded-full bg-white/10 text-[#F7F3EA] hover:bg-white/20 transition-colors shrink-0 cursor-pointer"
-            >
-              Close
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            Close
+          </button>
+        </div>
+      )}
     </section>
   );
-}
+});

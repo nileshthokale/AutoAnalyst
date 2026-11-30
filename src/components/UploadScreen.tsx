@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, memo, Suspense, useRef, useState } from 'react';
 import { formatIndianNumber } from '../engine/formatters';
 import type { HistoryEntrySummary } from '../engine/historyStore';
 import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
@@ -7,12 +7,16 @@ import { AuroraHero } from './AuroraHero';
 import { HomeHistorySection } from './HomeHistorySection';
 import { MarqueeStrip } from './MarqueeStrip';
 import { ScrollReveal } from './MotionPrimitives';
-import { SeoLandingContent } from './SeoLandingContent';
+
+const SeoLandingContent = lazy(() =>
+  import('./SeoLandingContent').then((m) => ({ default: m.SeoLandingContent }))
+);
 
 interface UploadScreenProps {
   onFileSelected: (file: File) => void;
   onPasteData: (text: string) => void;
   onSampleSelected: (sample: SampleDatasetMeta) => void;
+  onPrefetchDashboard?: () => void;
   errorMessage: string | null;
   onClearError: () => void;
   hasActiveReport?: boolean;
@@ -45,10 +49,11 @@ const HOW_IT_WORKS_STEPS = [
   },
 ];
 
-export function UploadScreen({
+export const UploadScreen = memo(function UploadScreen({
   onFileSelected,
   onPasteData,
   onSampleSelected,
+  onPrefetchDashboard,
   errorMessage,
   onClearError,
   hasActiveReport,
@@ -214,6 +219,8 @@ export function UploadScreen({
                 onDrop={handleDrop}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
+                onPointerEnter={onPrefetchDashboard}
+                onTouchStart={onPrefetchDashboard}
                 className={`mt-4 p-6 md:p-10 lg:p-14 xl:p-20 rounded-[24px] border border-[var(--line-hairline)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   isDragging ? 'atmospheric-panel scale-[1.005]' : 'aurora-panel'
                 }`}
@@ -251,6 +258,9 @@ export function UploadScreen({
                     <button
                       type="button"
                       onClick={() => inputRef.current?.click()}
+                      onPointerEnter={onPrefetchDashboard}
+                      onTouchStart={onPrefetchDashboard}
+                      onFocus={onPrefetchDashboard}
                       className={`w-full sm:w-auto h-14 px-6 sm:px-8 rounded-full text-sm font-medium tracking-[0.02em] whitespace-nowrap cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                         isDragging
                           ? 'bg-[#F7F3EA] text-[#111114]'
@@ -364,6 +374,9 @@ export function UploadScreen({
                 <button
                   type="button"
                   onClick={() => onSampleSelected(sample)}
+                  onPointerEnter={onPrefetchDashboard}
+                  onTouchStart={onPrefetchDashboard}
+                  onFocus={onPrefetchDashboard}
                   className="card-invert rounded-[24px] text-left flex flex-col justify-between min-h-[260px] md:min-h-[340px] xl:min-h-[420px] p-6 md:p-8 lg:p-9 xl:p-12 w-full cursor-pointer"
                 >
                   <div>
@@ -456,8 +469,10 @@ export function UploadScreen({
         </div>
       </section>
 
-      {/* 6. SEO Product Guide, Use Cases, Honest Comparison & FAQ */}
-      <SeoLandingContent />
+      {/* 6. SEO Product Guide, Use Cases, Honest Comparison & FAQ (lazy below-the-fold) */}
+      <Suspense fallback={null}>
+        <SeoLandingContent />
+      </Suspense>
     </main>
   );
-}
+});

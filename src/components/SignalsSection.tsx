@@ -1,7 +1,7 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { memo } from 'react';
 import { formatIndianNumber } from '../engine/formatters';
 import type { AnalysisReport } from '../engine/types';
-import { EDITORIAL_EASE, ScrollReveal, VIEWPORT_ONCE } from './MotionPrimitives';
+import { ScrollReveal } from './MotionPrimitives';
 
 interface SignalsSectionProps {
   report: AnalysisReport;
@@ -11,7 +11,7 @@ interface SignalsSectionProps {
   showCorrelations?: boolean;
 }
 
-export function SignalsSection({
+export const SignalsSection = memo(function SignalsSection({
   report,
   bandClass = 'band-contrast',
   sectionNumber = '03',
@@ -19,7 +19,6 @@ export function SignalsSection({
   showCorrelations = true,
 }: SignalsSectionProps) {
   const { anomalyAlerts, topCorrelations } = report;
-  const prefersReduced = useReducedMotion();
 
   if (!showAlerts && !showCorrelations) return null;
 
@@ -163,19 +162,11 @@ export function SignalsSection({
 
                       {/* Muted aurora strength bar */}
                       <div className="mt-4 h-2.5 w-full rounded-full bg-[var(--band-chart-track)] overflow-hidden">
-                        <motion.div
-                          className="h-full rounded-full"
-                          initial={prefersReduced ? false : { scaleX: 0 }}
-                          whileInView={{ scaleX: 1 }}
-                          viewport={VIEWPORT_ONCE}
-                          transition={{
-                            duration: 0.65,
-                            delay: 0.1 + idx * 0.06,
-                            ease: EDITORIAL_EASE,
-                          }}
+                        <div
+                          className="h-full rounded-full animate-bar-grow-x"
                           style={{
                             width: `${pair.strengthPct}%`,
-                            transformOrigin: 'left center',
+                            animationDelay: `${Math.min(200, 60 + idx * 45)}ms`,
                             background:
                               pair.direction === 'same'
                                 ? 'linear-gradient(90deg, var(--band-chart-primary) 0%, var(--band-chart-tertiary) 100%)'
@@ -198,4 +189,4 @@ export function SignalsSection({
       </div>
     </section>
   );
-}
+});

@@ -304,7 +304,7 @@ export function HistoryPage({
           aria-modal="true"
           aria-labelledby="new-device-history-dialog-title"
           data-testid="new-device-history-popup"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/55 backdrop-blur-[4px]"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60"
           onClick={() => setShowNewDevicePopup(false)}
         >
           <div

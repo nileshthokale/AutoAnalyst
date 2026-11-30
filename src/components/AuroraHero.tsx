@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 interface AuroraHeroProps {
   introText?: string;
   scrollLabel: string;
@@ -17,6 +19,7 @@ const WORDMARK_LETTERS = 'autoanalyst'.split('');
  * - Renders hero headline (single semantic H1) and giant 'autoanalyst' wordmark immediately at opacity: 1
  *   so Largest Contentful Paint fires on the hero itself without waiting for a fade-in.
  * - Uses pure CSS letter-rise motion (zero motion/react cost in initial bundle).
+ * - Pauses continuous aurora gradient keyframes when scrolled out of viewport for 60fps scroll.
  * - Reserves explicit min-height on wordmark container so CLS stays 0.
  */
 export function AuroraHero({
@@ -27,11 +30,28 @@ export function AuroraHero({
   animateDelay = 0.04,
 }: AuroraHeroProps) {
   const baseDelay = Math.min(animateDelay, 0.2);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const [isOffscreen, setIsOffscreen] = useState(false);
+
+  useEffect(() => {
+    const node = heroRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const visible = Boolean(entries[0]?.isIntersecting);
+        setIsOffscreen(!visible);
+      },
+      { rootMargin: '80px 0px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, []);
 
   return (
     <section
+      ref={heroRef}
       aria-label="AutoAnalyst introduction"
-      className="aurora-hero min-h-[100svh] flex flex-col justify-between px-4 sm:px-8 lg:px-10 pt-24 sm:pt-28 pb-6 sm:pb-9"
+      className={`aurora-hero ${isOffscreen ? 'aurora-hero--paused' : ''} min-h-[100svh] flex flex-col justify-between px-4 sm:px-8 lg:px-10 pt-24 sm:pt-28 pb-6 sm:pb-9`}
     >
       {/* Top Row: Top-right intro line (single semantic H1 on landing page) */}
       <div className="relative z-10 w-full max-w-[1520px] mx-auto flex flex-col sm:flex-row sm:items-start justify-end">

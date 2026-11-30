@@ -1,5 +1,4 @@
-import { useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SECTION_VISIBILITY,
   getSeriousAnomalyAlerts,
@@ -17,21 +16,45 @@ import { formatHistoryDate } from '../engine/historyStore';
 import type { AnalysisReport, ColumnType } from '../engine/types';
 import { formatMobileSamplingNotice } from '../engine/uploadLimits';
 import { AnimatedNumber } from './AnimatedNumber';
-import { ColumnExplorerSection } from './ColumnExplorerSection';
-import {
-  CompactDashboardView,
-  PresentDashboardView,
-  VisualDashboardView,
-} from './DashboardStyleViews';
 import { DashboardToolbar } from './DashboardToolbar';
 import { DownloadsSection } from './DownloadsSection';
-import { GatedContentBlur, GuestScrollGateCard } from './GuestScrollGateCard';
 import { HealthScoreSection } from './HealthScoreSection';
 import { InteractiveChartsSection } from './InteractiveChartsSection';
 import { KeyInsightsSection } from './KeyInsightsSection';
 import { ManagerQuestionsSection } from './ManagerQuestionsSection';
-import { EDITORIAL_EASE, HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
+import { HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
 import { SignalsSection } from './SignalsSection';
+
+const ColumnExplorerSection = lazy(() =>
+  import('./ColumnExplorerSection').then((m) => ({ default: m.ColumnExplorerSection }))
+);
+const VisualDashboardView = lazy(() =>
+  import('./DashboardStyleViews').then((m) => ({ default: m.VisualDashboardView }))
+);
+const CompactDashboardView = lazy(() =>
+  import('./DashboardStyleViews').then((m) => ({ default: m.CompactDashboardView }))
+);
+const PresentDashboardView = lazy(() =>
+  import('./DashboardStyleViews').then((m) => ({ default: m.PresentDashboardView }))
+);
+
+let prefetchedStyleChunks = false;
+function prefetchDashboardStyleChunks() {
+  if (prefetchedStyleChunks) return;
+  prefetchedStyleChunks = true;
+  void import('./ColumnExplorerSection');
+  void import('./DashboardStyleViews');
+}
+
+function DashboardSectionFallback() {
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-14">
+      <div className="h-32 rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] flex items-center justify-center">
+        <span className="meta-key">Loading view…</span>
+      </div>
+    </div>
+  );
+}
 
 export interface HistoryViewMeta {
   id: string;
@@ -47,13 +70,12 @@ interface ReportViewProps {
   onAnalyseNewFile: () => void;
   isGuestMode?: boolean;
   onGuestSignIn?: () => void;
-  onGuestGateSignIn?: (method: 'google' | 'email') => void;
   onGuestExportAttempt?: () => void;
   historyMeta?: HistoryViewMeta | null;
   onOpenHistory?: () => void;
 }
 
-export function ReportView({
+export const ReportView = memo(function ReportView({
   report,
   overrides,
   onOverrideColumn,
@@ -61,7 +83,6 @@ export function ReportView({
   onAnalyseNewFile,
   isGuestMode = false,
   onGuestSignIn,
-  onGuestGateSignIn,
   onGuestExportAttempt,
   historyMeta = null,
   onOpenHistory,
@@ -71,117 +92,120 @@ export function ReportView({
     prefs.style === 'present' ? 'executive' : prefs.style
   );
 
-  const updatePrefs = (updater: (prev: DashboardPreferences) => DashboardPreferences) => {
-    setPrefs((prev) => {
-      const next = updater(prev);
-      saveDashboardPreferences(next);
-      return next;
-    });
-  };
+  const updatePrefs = useCallback(
+    (updater: (prev: DashboardPreferences) => DashboardPreferences) => {
+      setPrefs((prev) => {
+        const next = updater(prev);
+        saveDashboardPreferences(next);
+        return next;
+      });
+    },
+    []
+  );
 
-  const handleChangeStyle = (nextStyle: DashboardStyle) => {
-    if (nextStyle !== 'present') {
-      lastNonPresentStyleRef.current = nextStyle;
-    }
-    updatePrefs((prev) => ({ ...prev, style: nextStyle }));
-  };
+  const handleChangeStyle = useCallback(
+    (nextStyle: DashboardStyle) => {
+      if (nextStyle !== 'present') {
+        lastNonPresentStyleRef.current = nextStyle;
+      }
+      updatePrefs((prev) => ({ ...prev, style: nextStyle }));
+    },
+    [updatePrefs]
+  );
 
-  const handleToggleSection = (key: DashboardSectionKey) => {
-    updatePrefs((prev) => ({
-      ...prev,
-      sections: {
-        ...prev.sections,
-        [key]: !prev.sections[key],
-      },
-    }));
-  };
+  const handleToggleSection = useCallback(
+    (key: DashboardSectionKey) => {
+      updatePrefs((prev) => ({
+        ...prev,
+        sections: {
+          ...prev.sections,
+          [key]: !prev.sections[key],
+        },
+      }));
+    },
+    [updatePrefs]
+  );
 
-  const handleResetSections = () => {
+  const handleResetSections = useCallback(() => {
     updatePrefs((prev) => ({
       ...prev,
       sections: { ...DEFAULT_SECTION_VISIBILITY },
     }));
-  };
+  }, [updatePrefs]);
 
-  const handleExitPresent = () => {
+  const handleExitPresent = useCallback(() => {
     const target = lastNonPresentStyleRef.current || 'executive';
     updatePrefs((prev) => ({ ...prev, style: target }));
-  };
+  }, [updatePrefs]);
 
-  const fileNameNode = report.fileName.split('_').map((part, idx, arr) => (
-    <span key={idx}>
-      {part}
-      {idx < arr.length - 1 && (
-        <>
-          _<wbr />
-        </>
-      )}
-    </span>
-  ));
+  const fileNameNode = useMemo(
+    () =>
+      report.fileName.split('_').map((part, idx, arr) => (
+        <span key={idx}>
+          {part}
+          {idx < arr.length - 1 && (
+            <>
+              _<wbr />
+            </>
+          )}
+        </span>
+      )),
+    [report.fileName]
+  );
 
   const leadInsight = report.insights[0] ?? null;
   const fallbackHeadline = report.managerQuestions[0]?.answer ?? null;
-  const seriousAlerts = getSeriousAnomalyAlerts(report);
-  const executiveCharts = selectExecutiveCharts(report.charts);
+  const seriousAlerts = useMemo(() => getSeriousAnomalyAlerts(report), [report]);
+  const executiveCharts = useMemo(() => selectExecutiveCharts(report.charts), [report.charts]);
   const { style, sections } = prefs;
 
-  const metadataRows = [
-    { key: 'File', value: `${report.fileName} (${report.fileFormat})` },
-    {
-      key: 'Rows',
-      value: report.detailSampling
-        ? `${formatIndianNumber(report.rowCountClean)} total (${formatIndianNumber(report.detailSampling.sampledRows)} sampled on mobile for detail)`
-        : report.rowCountRaw !== report.rowCountClean
-          ? `${formatIndianNumber(report.rowCountClean)} clean (from ${formatIndianNumber(report.rowCountRaw)} raw)`
-          : `${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}`,
-    },
-    {
-      key: 'Columns',
-      value: `${report.columnCount} total · ${report.charts.length} charts · ${report.skippedColumns.length} skipped`,
-    },
-    {
-      key: 'Health',
-      value: `${report.health.score}/100 · ${report.health.label} (${report.health.completenessPct}% complete)`,
-    },
-    {
-      key: 'Period',
-      value: report.dateRangeLabel ?? 'No date range column detected',
-    },
-    {
-      key: 'Domain',
-      value: `${report.industry} (${report.industryConfidence}% match)`,
-    },
-  ];
-
-  const isSampleGuestGateActive = Boolean(isGuestMode && report.fileFormat === 'Sample');
-  const handleGateSignIn = (method: 'google' | 'email') => {
-    if (onGuestGateSignIn) {
-      onGuestGateSignIn(method);
-    } else if (onGuestSignIn) {
-      onGuestSignIn();
-    }
-  };
+  const metadataRows = useMemo(
+    () => [
+      { key: 'File', value: `${report.fileName} (${report.fileFormat})` },
+      {
+        key: 'Rows',
+        value: report.detailSampling
+          ? `${formatIndianNumber(report.rowCountClean)} total (${formatIndianNumber(report.detailSampling.sampledRows)} sampled on mobile for detail)`
+          : report.rowCountRaw !== report.rowCountClean
+            ? `${formatIndianNumber(report.rowCountClean)} clean (from ${formatIndianNumber(report.rowCountRaw)} raw)`
+            : `${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}`,
+      },
+      {
+        key: 'Columns',
+        value: `${report.columnCount} total · ${report.charts.length} charts · ${report.skippedColumns.length} skipped`,
+      },
+      {
+        key: 'Health',
+        value: `${report.health.score}/100 · ${report.health.label} (${report.health.completenessPct}% complete)`,
+      },
+      {
+        key: 'Period',
+        value: report.dateRangeLabel ?? 'No date range column detected',
+      },
+      {
+        key: 'Domain',
+        value: `${report.industry} (${report.industryConfidence}% match)`,
+      },
+    ],
+    [report]
+  );
 
   // Dynamic jump pills for Analyst style (only shows visible sections)
-  const analystSectionPills = [
-    sections.questions
-      ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-questions', label: '01 Questions' }
-      : null,
-    sections.insights
-      ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-insights', label: '02 Insights' }
-      : null,
-    sections.alerts || sections.correlations
-      ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-signals', label: '03 Signals' }
-      : null,
-    sections.charts ? { href: '#section-charts', label: '04 Charts' } : null,
-    sections.health
-      ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-health', label: '05 Health' }
-      : null,
-    sections.columnExplorer || sections.dataPreview
-      ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-explorer', label: '06 Columns' }
-      : null,
-    { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-downloads', label: '07 Exports' },
-  ].filter((p): p is { href: string; label: string } => p !== null);
+  const analystSectionPills = useMemo(
+    () =>
+      [
+        sections.questions ? { href: '#section-questions', label: '01 Questions' } : null,
+        sections.insights ? { href: '#section-insights', label: '02 Insights' } : null,
+        sections.alerts || sections.correlations ? { href: '#section-signals', label: '03 Signals' } : null,
+        sections.charts ? { href: '#section-charts', label: '04 Charts' } : null,
+        sections.health ? { href: '#section-health', label: '05 Health' } : null,
+        sections.columnExplorer || sections.dataPreview
+          ? { href: '#section-explorer', label: '06 Columns' }
+          : null,
+        { href: '#section-downloads', label: '07 Exports' },
+      ].filter((p): p is { href: string; label: string } => p !== null),
+    [sections]
+  );
 
   const guestGate = isGuestMode ? onGuestExportAttempt : undefined;
   const isHistoryReadOnly = Boolean(historyMeta);
@@ -189,28 +213,22 @@ export function ReportView({
     ? 'Re-upload the file to export again'
     : undefined;
 
-  const freeExecutiveCharts = executiveCharts.slice(0, 2);
-  const freeExecutiveChartIds = new Set(freeExecutiveCharts.map((c) => c.id));
-  const remainingExecutiveCharts = report.charts.filter((c) => !freeExecutiveChartIds.has(c.id));
-  const freeAnalystCharts = report.charts.slice(0, 2);
-  const remainingAnalystCharts = report.charts.slice(2);
-
   // Full-screen dark presentation mode
   if (style === 'present') {
     return (
       <main>
-        <PresentDashboardView
-          report={report}
-          prefs={prefs}
-          onChangeStyle={handleChangeStyle}
-          onToggleSection={handleToggleSection}
-          onResetSections={handleResetSections}
-          onExitPresent={handleExitPresent}
-          onRequireSignIn={guestGate}
-          guestScrollGate={isSampleGuestGateActive}
-          onGuestGateSignIn={handleGateSignIn}
-          exportsDisabledReason={exportsDisabledReason}
-        />
+        <Suspense fallback={<DashboardSectionFallback />}>
+          <PresentDashboardView
+            report={report}
+            prefs={prefs}
+            onChangeStyle={handleChangeStyle}
+            onToggleSection={handleToggleSection}
+            onResetSections={handleResetSections}
+            onExitPresent={handleExitPresent}
+            onRequireSignIn={guestGate}
+            exportsDisabledReason={exportsDisabledReason}
+          />
+        </Suspense>
       </main>
     );
   }
@@ -287,7 +305,7 @@ export function ReportView({
               className="no-print flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 shrink-0"
             >
               <a
-                href={isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-downloads'}
+                href="#section-downloads"
                 className="w-full sm:w-auto h-12 px-6 rounded-full btn-invert-solid text-sm sm:text-xs font-medium tracking-[0.03em] inline-flex items-center justify-center whitespace-nowrap"
               >
                 Open in Power BI / Export ↓
@@ -310,6 +328,7 @@ export function ReportView({
                 onChangeStyle={handleChangeStyle}
                 onToggleSection={handleToggleSection}
                 onResetSections={handleResetSections}
+                onPrefetchStyleViews={prefetchDashboardStyleChunks}
               />
               <span className="hidden lg:inline text-xs text-[var(--band-muted)] tabular-nums">
                 Health {report.health.score}/100 · {formatIndianNumber(report.rowCountClean)} clean{' '}
@@ -339,22 +358,15 @@ export function ReportView({
         </div>
       </section>
 
-      {/* Smooth Animated Style Body */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={style}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-        >
+      {/* Instant Style Body (pure CSS opacity+transform entrance, no exit stall) */}
+      <div key={style} className="animate-route-enter">
           {/* ================= EXECUTIVE STYLE (DEFAULT) ================= */}
           {style === 'executive' && (
             <div data-dashboard-view="executive">
               <section className="band-primary pb-14 md:pb-20 xl:pb-24">
                 <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 space-y-6">
-                  {/* Smart Touch (a): Serious anomaly red-flag attention strip at very top (hidden above gate for sample guests) */}
-                  {!isSampleGuestGateActive && seriousAlerts.length > 0 && sections.alerts && (
+                  {/* Smart Touch (a): Serious anomaly red-flag attention strip at very top */}
+                  {seriousAlerts.length > 0 && sections.alerts && (
                     <div
                       role="status"
                       data-testid="executive-attention-strip"
@@ -484,142 +496,60 @@ export function ReportView({
                 </div>
               </section>
 
-              {isSampleGuestGateActive ? (
-                <>
-                  {/* Free above the gate: First 2 charts */}
-                  {sections.charts && freeExecutiveCharts.length > 0 && (
-                    <InteractiveChartsSection
-                      report={report}
-                      bandClass="band-contrast"
-                      sectionNumber="01"
-                      chartsOverride={freeExecutiveCharts}
-                      title="Key Visuals"
-                      subtitle="The two highest-priority charts chosen for quick decision-making."
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  )}
-
-                  {/* Exact cutoff: In-flow Guest Scroll Gate Card */}
-                  <GuestScrollGateCard
-                    style="executive"
-                    bandClass="band-primary"
-                    onSignIn={handleGateSignIn}
-                  />
-
-                  {/* Blurred, non-interactive remaining content */}
-                  <GatedContentBlur>
-                    {sections.charts && remainingExecutiveCharts.length > 0 && (
-                      <InteractiveChartsSection
-                        report={report}
-                        bandClass="band-contrast"
-                        sectionNumber="02"
-                        sectionId="section-charts-locked"
-                        chartsOverride={remainingExecutiveCharts}
-                        title="More Automatic Charts"
-                        subtitle="Additional distributions, category breakdowns, and relationships detected in this file."
-                        onRequireSignIn={guestGate}
-                        exportsDisabledReason={exportsDisabledReason}
-                      />
-                    )}
-
-                    {sections.insights && (
-                      <KeyInsightsSection
-                        report={report}
-                        bandClass="band-primary"
-                        sectionNumber="03"
-                        maxItems={3}
-                        title="Top 3 Insights"
-                        subtitle="The three highest-impact findings from your file, in plain language."
-                      />
-                    )}
-
-                    {sections.questions && (
-                      <ManagerQuestionsSection
-                        report={report}
-                        bandClass="band-contrast"
-                        sectionNumber="04"
-                      />
-                    )}
-
-                    {sections.alerts && seriousAlerts.length > 0 && (
-                      <SignalsSection
-                        report={report}
-                        bandClass="band-primary"
-                        sectionNumber="05"
-                        showAlerts
-                        showCorrelations={false}
-                      />
-                    )}
-
-                    <DownloadsSection
-                      report={report}
-                      bandClass="band-primary"
-                      sectionNumber="06"
-                      dashboardPrefs={prefs}
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  </GatedContentBlur>
-                </>
-              ) : (
-                <>
-                  {/* Top 3 Insights Only */}
-                  {sections.insights && (
-                    <KeyInsightsSection
-                      report={report}
-                      bandClass="band-contrast"
-                      sectionNumber="01"
-                      maxItems={3}
-                      title="Top 3 Insights"
-                      subtitle="The three highest-impact findings from your file, in plain language."
-                    />
-                  )}
-
-                  {/* Manager Questions */}
-                  {sections.questions && (
-                    <ManagerQuestionsSection
-                      report={report}
-                      bandClass="band-primary"
-                      sectionNumber="02"
-                    />
-                  )}
-
-                  {/* Serious Anomaly Alerts (only if any exist) */}
-                  {sections.alerts && seriousAlerts.length > 0 && (
-                    <SignalsSection
-                      report={report}
-                      bandClass="band-contrast"
-                      sectionNumber="03"
-                      showAlerts
-                      showCorrelations={false}
-                    />
-                  )}
-
-                  {/* Just the 2 Most Important Charts */}
-                  {sections.charts && executiveCharts.length > 0 && (
-                    <InteractiveChartsSection
-                      report={report}
-                      bandClass="band-primary"
-                      sectionNumber="04"
-                      chartsOverride={executiveCharts}
-                      title="Key Visuals"
-                      subtitle="The two highest-priority charts chosen for quick decision-making."
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  )}
-
-                  <DownloadsSection
-                    report={report}
-                    bandClass="band-primary"
-                    sectionNumber="05"
-                    dashboardPrefs={prefs}
-                    onRequireSignIn={guestGate}
-                    exportsDisabledReason={exportsDisabledReason}
-                  />
-                </>
+              {/* Top 3 Insights Only */}
+              {sections.insights && (
+                <KeyInsightsSection
+                  report={report}
+                  bandClass="band-contrast"
+                  sectionNumber="01"
+                  maxItems={3}
+                  title="Top 3 Insights"
+                  subtitle="The three highest-impact findings from your file, in plain language."
+                />
               )}
+
+              {/* Manager Questions */}
+              {sections.questions && (
+                <ManagerQuestionsSection
+                  report={report}
+                  bandClass="band-primary"
+                  sectionNumber="02"
+                />
+              )}
+
+              {/* Serious Anomaly Alerts (only if any exist) */}
+              {sections.alerts && seriousAlerts.length > 0 && (
+                <SignalsSection
+                  report={report}
+                  bandClass="band-contrast"
+                  sectionNumber="03"
+                  showAlerts
+                  showCorrelations={false}
+                />
+              )}
+
+              {/* Just the 2 Most Important Charts */}
+              {sections.charts && executiveCharts.length > 0 && (
+                <InteractiveChartsSection
+                  report={report}
+                  bandClass="band-primary"
+                  sectionNumber="04"
+                  chartsOverride={executiveCharts}
+                  title="Key Visuals"
+                  subtitle="The two highest-priority charts chosen for quick decision-making."
+                  onRequireSignIn={guestGate}
+                  exportsDisabledReason={exportsDisabledReason}
+                />
+              )}
+
+              <DownloadsSection
+                report={report}
+                bandClass="band-primary"
+                sectionNumber="05"
+                dashboardPrefs={prefs}
+                onRequireSignIn={guestGate}
+                exportsDisabledReason={exportsDisabledReason}
+              />
             </div>
           )}
 
@@ -815,197 +745,98 @@ export function ReportView({
                 </div>
               </section>
 
-              {isSampleGuestGateActive ? (
-                <>
-                  {/* Free above the gate: First 2 charts */}
-                  {sections.charts && freeAnalystCharts.length > 0 && (
-                    <InteractiveChartsSection
-                      report={report}
-                      bandClass="band-contrast"
-                      sectionNumber="01"
-                      chartsOverride={freeAnalystCharts}
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  )}
-
-                  {/* Exact cutoff: In-flow Guest Scroll Gate Card */}
-                  <GuestScrollGateCard
-                    style="analyst"
-                    bandClass="band-primary"
-                    onSignIn={handleGateSignIn}
-                  />
-
-                  {/* Blurred, non-interactive deeper analysis */}
-                  <GatedContentBlur>
-                    {sections.charts && remainingAnalystCharts.length > 0 && (
-                      <InteractiveChartsSection
-                        report={report}
-                        bandClass="band-contrast"
-                        sectionNumber="02"
-                        sectionId="section-charts-locked"
-                        chartsOverride={remainingAnalystCharts}
-                        title="More Automatic Charts"
-                        subtitle="Remaining distributions, correlations, and category comparisons."
-                        onRequireSignIn={guestGate}
-                        exportsDisabledReason={exportsDisabledReason}
-                      />
-                    )}
-
-                    {sections.questions && (
-                      <ManagerQuestionsSection
-                        report={report}
-                        bandClass="band-primary"
-                        sectionNumber="03"
-                      />
-                    )}
-
-                    {sections.insights && (
-                      <KeyInsightsSection
-                        report={report}
-                        bandClass="band-contrast"
-                        sectionNumber="04"
-                      />
-                    )}
-
-                    {(sections.alerts || sections.correlations) && (
-                      <SignalsSection
-                        report={report}
-                        bandClass="band-primary"
-                        sectionNumber="05"
-                        showAlerts={sections.alerts}
-                        showCorrelations={sections.correlations}
-                      />
-                    )}
-
-                    {sections.health && (
-                      <HealthScoreSection
-                        report={report}
-                        bandClass="band-contrast"
-                        sectionNumber="06"
-                      />
-                    )}
-
-                    {(sections.columnExplorer || sections.dataPreview) && (
-                      <ColumnExplorerSection
-                        report={report}
-                        overrides={overrides}
-                        onOverrideColumn={onOverrideColumn}
-                        onResetOverrides={onResetOverrides}
-                        bandClass="band-primary"
-                        sectionNumber="07"
-                        showColumnExplorer={sections.columnExplorer}
-                        showDataPreview={sections.dataPreview}
-                        readOnly={isHistoryReadOnly}
-                        summaryOnly={Boolean(historyMeta?.summaryOnly)}
-                      />
-                    )}
-
-                    <DownloadsSection
-                      report={report}
-                      bandClass="band-primary"
-                      sectionNumber="08"
-                      dashboardPrefs={prefs}
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  </GatedContentBlur>
-                </>
-              ) : (
-                <>
-                  {sections.questions && (
-                    <ManagerQuestionsSection report={report} bandClass="band-contrast" sectionNumber="01" />
-                  )}
-
-                  {sections.insights && (
-                    <KeyInsightsSection report={report} bandClass="band-primary" sectionNumber="02" />
-                  )}
-
-                  {(sections.alerts || sections.correlations) && (
-                    <SignalsSection
-                      report={report}
-                      bandClass="band-contrast"
-                      sectionNumber="03"
-                      showAlerts={sections.alerts}
-                      showCorrelations={sections.correlations}
-                    />
-                  )}
-
-                  {sections.charts && (
-                    <InteractiveChartsSection
-                      report={report}
-                      bandClass="band-primary"
-                      sectionNumber="04"
-                      onRequireSignIn={guestGate}
-                      exportsDisabledReason={exportsDisabledReason}
-                    />
-                  )}
-
-                  {sections.health && (
-                    <HealthScoreSection report={report} bandClass="band-contrast" sectionNumber="05" />
-                  )}
-
-                  {(sections.columnExplorer || sections.dataPreview) && (
-                    <ColumnExplorerSection
-                      report={report}
-                      overrides={overrides}
-                      onOverrideColumn={onOverrideColumn}
-                      onResetOverrides={onResetOverrides}
-                      bandClass="band-primary"
-                      sectionNumber="06"
-                      showColumnExplorer={sections.columnExplorer}
-                      showDataPreview={sections.dataPreview}
-                      readOnly={isHistoryReadOnly}
-                      summaryOnly={Boolean(historyMeta?.summaryOnly)}
-                    />
-                  )}
-
-                  <DownloadsSection
-                    report={report}
-                    bandClass="band-primary"
-                    sectionNumber="07"
-                    dashboardPrefs={prefs}
-                    onRequireSignIn={guestGate}
-                    exportsDisabledReason={exportsDisabledReason}
-                  />
-                </>
+              {sections.questions && (
+                <ManagerQuestionsSection report={report} bandClass="band-contrast" sectionNumber="01" />
               )}
+
+              {sections.insights && (
+                <KeyInsightsSection report={report} bandClass="band-primary" sectionNumber="02" />
+              )}
+
+              {(sections.alerts || sections.correlations) && (
+                <SignalsSection
+                  report={report}
+                  bandClass="band-contrast"
+                  sectionNumber="03"
+                  showAlerts={sections.alerts}
+                  showCorrelations={sections.correlations}
+                />
+              )}
+
+              {sections.charts && (
+                <InteractiveChartsSection
+                  report={report}
+                  bandClass="band-primary"
+                  sectionNumber="04"
+                  onRequireSignIn={guestGate}
+                  exportsDisabledReason={exportsDisabledReason}
+                />
+              )}
+
+              {sections.health && (
+                <HealthScoreSection report={report} bandClass="band-contrast" sectionNumber="05" />
+              )}
+
+              {(sections.columnExplorer || sections.dataPreview) && (
+                <Suspense fallback={<DashboardSectionFallback />}>
+                  <ColumnExplorerSection
+                    report={report}
+                    overrides={overrides}
+                    onOverrideColumn={onOverrideColumn}
+                    onResetOverrides={onResetOverrides}
+                    bandClass="band-primary"
+                    sectionNumber="06"
+                    showColumnExplorer={sections.columnExplorer}
+                    showDataPreview={sections.dataPreview}
+                    readOnly={isHistoryReadOnly}
+                    summaryOnly={Boolean(historyMeta?.summaryOnly)}
+                  />
+                </Suspense>
+              )}
+
+              <DownloadsSection
+                report={report}
+                bandClass="band-primary"
+                sectionNumber="07"
+                dashboardPrefs={prefs}
+                onRequireSignIn={guestGate}
+                exportsDisabledReason={exportsDisabledReason}
+              />
             </div>
           )}
 
           {/* ================= VISUAL STYLE ================= */}
           {style === 'visual' && (
-            <VisualDashboardView
-              report={report}
-              prefs={prefs}
-              overrides={overrides}
-              onOverrideColumn={onOverrideColumn}
-              onResetOverrides={onResetOverrides}
-              onRequireSignIn={guestGate}
-              guestScrollGate={isSampleGuestGateActive}
-              onGuestGateSignIn={handleGateSignIn}
-              readOnly={isHistoryReadOnly}
-              exportsDisabledReason={exportsDisabledReason}
-            />
+            <Suspense fallback={<DashboardSectionFallback />}>
+              <VisualDashboardView
+                report={report}
+                prefs={prefs}
+                overrides={overrides}
+                onOverrideColumn={onOverrideColumn}
+                onResetOverrides={onResetOverrides}
+                onRequireSignIn={guestGate}
+                readOnly={isHistoryReadOnly}
+                exportsDisabledReason={exportsDisabledReason}
+              />
+            </Suspense>
           )}
 
           {/* ================= COMPACT STYLE ================= */}
           {style === 'compact' && (
-            <CompactDashboardView
-              report={report}
-              prefs={prefs}
-              overrides={overrides}
-              onOverrideColumn={onOverrideColumn}
-              onResetOverrides={onResetOverrides}
-              onRequireSignIn={guestGate}
-              guestScrollGate={isSampleGuestGateActive}
-              onGuestGateSignIn={handleGateSignIn}
-              readOnly={isHistoryReadOnly}
-              exportsDisabledReason={exportsDisabledReason}
-            />
+            <Suspense fallback={<DashboardSectionFallback />}>
+              <CompactDashboardView
+                report={report}
+                prefs={prefs}
+                overrides={overrides}
+                onOverrideColumn={onOverrideColumn}
+                onResetOverrides={onResetOverrides}
+                onRequireSignIn={guestGate}
+                readOnly={isHistoryReadOnly}
+                exportsDisabledReason={exportsDisabledReason}
+              />
+            </Suspense>
           )}
-        </motion.div>
-      </AnimatePresence>
+      </div>
     </main>
   );
-}
+});

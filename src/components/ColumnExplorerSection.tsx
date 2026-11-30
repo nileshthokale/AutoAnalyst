@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ALL_COLUMN_TYPES } from '../engine/types';
 import type { AnalysisReport, ColumnType } from '../engine/types';
 import { formatIndianNumber } from '../engine/formatters';
@@ -29,9 +29,9 @@ const TYPE_STYLE: Record<ColumnType | 'SKIP', string> = {
   SKIP: 'bg-[var(--band-bg)] text-[var(--band-muted)] border border-[var(--line-hairline)] line-through',
 };
 
-const ROW_PAGE_SIZE = 25;
+const ROW_PAGE_SIZE = 50;
 
-export function ColumnExplorerSection({
+export const ColumnExplorerSection = memo(function ColumnExplorerSection({
   report,
   overrides,
   onOverrideColumn,
@@ -44,9 +44,10 @@ export function ColumnExplorerSection({
   summaryOnly = false,
 }: ColumnExplorerSectionProps) {
   const [isExpanded, setIsExpanded] = useState(true);
-  const [visibleRowCount, setVisibleRowCount] = useState(12);
+  const [pageIndex, setPageIndex] = useState(0);
   const [editingCol, setEditingCol] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const [scrollState, setScrollState] = useState({
     hasOverflow: false,
     canScrollLeft: false,
@@ -54,29 +55,46 @@ export function ColumnExplorerSection({
   });
 
   useEffect(() => {
-    setVisibleRowCount(12);
+    setPageIndex(0);
   }, [report.id]);
 
   const updateScrollState = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const maxScroll = el.scrollWidth - el.clientWidth;
-    setScrollState({
-      hasOverflow: maxScroll > 6,
-      canScrollLeft: el.scrollLeft > 4,
-      canScrollRight: el.scrollLeft < maxScroll - 4,
-    });
+    const nextOverflow = maxScroll > 6;
+    const nextLeft = el.scrollLeft > 4;
+    const nextRight = el.scrollLeft < maxScroll - 4;
+    setScrollState((prev) =>
+      prev.hasOverflow === nextOverflow &&
+      prev.canScrollLeft === nextLeft &&
+      prev.canScrollRight === nextRight
+        ? prev
+        : { hasOverflow: nextOverflow, canScrollLeft: nextLeft, canScrollRight: nextRight }
+    );
   }, []);
+
+  const handleHorizontalScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      updateScrollState();
+    });
+  }, [updateScrollState]);
 
   useEffect(() => {
     if (!isExpanded) return;
     const raf = window.requestAnimationFrame(updateScrollState);
-    window.addEventListener('resize', updateScrollState);
+    window.addEventListener('resize', updateScrollState, { passive: true });
     return () => {
       window.cancelAnimationFrame(raf);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       window.removeEventListener('resize', updateScrollState);
     };
-  }, [isExpanded, report.columns.length, visibleRowCount, updateScrollState]);
+  }, [isExpanded, report.columns.length, pageIndex, updateScrollState]);
 
   const scrollByColumns = (direction: 'left' | 'right') => {
     const el = scrollRef.current;
@@ -88,10 +106,19 @@ export function ColumnExplorerSection({
     });
   };
 
+  const totalRows = report.cleanedRows.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / ROW_PAGE_SIZE));
+  const safePageIndex = Math.min(pageIndex, totalPages - 1);
+  const pageStart = safePageIndex * ROW_PAGE_SIZE;
+  const pageEnd = Math.min(totalRows, pageStart + ROW_PAGE_SIZE);
+
+  const previewRows = useMemo(
+    () => report.cleanedRows.slice(pageStart, pageEnd),
+    [report.cleanedRows, pageStart, pageEnd]
+  );
+
   if (!showColumnExplorer && !showDataPreview) return null;
 
-  const previewRows = report.cleanedRows.slice(0, visibleRowCount);
-  const hasMoreRows = visibleRowCount < report.cleanedRows.length;
   const hasOverrides = Object.keys(overrides).length > 0;
 
   const headingLabel =
@@ -147,13 +174,13 @@ export function ColumnExplorerSection({
           <ScrollReveal delay={0.06} className="mt-8 sm:mt-12">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-4 sm:mb-6">
               <p className="text-sm sm:text-xs text-[var(--band-secondary)] tabular-nums">
-                {summaryOnly && report.cleanedRows.length === 0
+                {summaryOnly && totalRows === 0
                   ? `Saved as summary only (${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}) — re-upload the file to preview rows or export again.`
                   : report.detailSampling
-                    ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.cleanedRows.length)} sampled mobile rows (from ${formatIndianNumber(report.rowCountClean)} total ${report.entityNoun}).${readOnly ? '' : ' Click any column type below to override it.'}`
+                    ? `Showing rows ${formatIndianNumber(pageStart + 1)}–${formatIndianNumber(pageEnd)} of ${formatIndianNumber(totalRows)} sampled mobile rows (from ${formatIndianNumber(report.rowCountClean)} total ${report.entityNoun}).${readOnly ? '' : ' Click any column type below to override it.'}`
                     : readOnly
-                      ? `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun} from saved device history.`
-                      : `Showing ${formatIndianNumber(previewRows.length)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}. Click any column type below to override it.`}
+                      ? `Showing rows ${formatIndianNumber(pageStart + 1)}–${formatIndianNumber(pageEnd)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun} from saved device history.`
+                      : `Showing rows ${formatIndianNumber(pageStart + 1)}–${formatIndianNumber(pageEnd)} of ${formatIndianNumber(report.rowCountClean)} clean ${report.entityNoun}. Click any column type below to override it.`}
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -223,7 +250,7 @@ export function ColumnExplorerSection({
             <div className="rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden max-w-full">
               <div
                 ref={scrollRef}
-                onScroll={updateScrollState}
+                onScroll={handleHorizontalScroll}
                 className="w-full max-w-full overflow-x-auto"
               >
                 <table className="w-max min-w-full text-left border-collapse text-sm">
@@ -304,9 +331,11 @@ export function ColumnExplorerSection({
                   </thead>
                   {showDataPreview && (
                     <tbody>
-                      {previewRows.map((row, rIdx) => (
+                      {previewRows.map((row, rIdx) => {
+                        const absoluteRowNumber = pageStart + rIdx + 1;
+                        return (
                         <tr
-                          key={rIdx}
+                          key={absoluteRowNumber}
                           className={`border-b border-[var(--line-hairline)] last:border-b-0 ${
                             rIdx % 2 === 0
                               ? 'bg-[var(--band-alt)]'
@@ -314,7 +343,7 @@ export function ColumnExplorerSection({
                           }`}
                         >
                           <td className="px-4 py-3.5 text-xs text-[var(--band-muted)] tabular-nums">
-                            {rIdx + 1}
+                            {formatIndianNumber(absoluteRowNumber)}
                           </td>
                           {report.columns.map((col) => {
                             const cell = row[col.name];
@@ -340,60 +369,60 @@ export function ColumnExplorerSection({
                             );
                           })}
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   )}
                 </table>
               </div>
             </div>
 
-            {/* Full Data Preview row controls */}
-            {showDataPreview && report.cleanedRows.length > 12 && (
-              <div className="mt-6 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
-                {hasMoreRows && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setVisibleRowCount((c) =>
-                        Math.min(report.cleanedRows.length, c + ROW_PAGE_SIZE)
-                      )
-                    }
-                    className="w-full sm:w-auto h-11 xl:h-10 px-5 rounded-full btn-invert-subtle text-sm xl:text-xs cursor-pointer"
-                  >
-                    Show {Math.min(ROW_PAGE_SIZE, report.cleanedRows.length - visibleRowCount)} more
-                    rows
-                  </button>
-                )}
+            {/* Paginated Data Preview controls (renders at most 50 DOM rows at a time while reaching every row) */}
+            {showDataPreview && totalPages > 1 && (
+              <div
+                data-testid="data-preview-pagination"
+                className="mt-6 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-3"
+              >
+                <span className="text-xs text-[var(--band-secondary)] tabular-nums">
+                  Rows {formatIndianNumber(pageStart + 1)}–{formatIndianNumber(pageEnd)} of{' '}
+                  {formatIndianNumber(totalRows)} · Page {formatIndianNumber(safePageIndex + 1)} of{' '}
+                  {formatIndianNumber(totalPages)}
+                </span>
 
-                {hasMoreRows && report.cleanedRows.length <= 500 && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setVisibleRowCount(report.cleanedRows.length)}
-                    className="w-full sm:w-auto h-11 xl:h-10 px-5 rounded-full btn-invert-subtle text-sm xl:text-xs cursor-pointer"
+                    onClick={() => setPageIndex(0)}
+                    disabled={safePageIndex === 0}
+                    className="h-11 xl:h-9 px-4 rounded-full btn-invert-surface text-xs disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Show all {formatIndianNumber(report.cleanedRows.length)} rows
+                    First
                   </button>
-                )}
-
-                {hasMoreRows && report.cleanedRows.length > 500 && visibleRowCount < 500 && (
                   <button
                     type="button"
-                    onClick={() => setVisibleRowCount(Math.min(500, report.cleanedRows.length))}
-                    className="w-full sm:w-auto h-11 xl:h-10 px-5 rounded-full btn-invert-subtle text-sm xl:text-xs cursor-pointer"
+                    onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                    disabled={safePageIndex === 0}
+                    className="h-11 xl:h-9 px-4 rounded-full btn-invert-subtle text-xs disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Show first 500 rows
+                    ← Previous
                   </button>
-                )}
-
-                {visibleRowCount > 12 && (
                   <button
                     type="button"
-                    onClick={() => setVisibleRowCount(12)}
-                    className="w-full sm:w-auto h-11 xl:h-10 px-5 rounded-full btn-invert-surface text-[var(--band-secondary)] text-sm xl:text-xs cursor-pointer"
+                    onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+                    disabled={safePageIndex >= totalPages - 1}
+                    className="h-11 xl:h-9 px-4 rounded-full btn-invert-subtle text-xs disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Show first 12 rows
+                    Next →
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setPageIndex(totalPages - 1)}
+                    disabled={safePageIndex >= totalPages - 1}
+                    className="h-11 xl:h-9 px-4 rounded-full btn-invert-surface text-xs disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Last
+                  </button>
+                </div>
               </div>
             )}
           </ScrollReveal>
@@ -401,4 +430,4 @@ export function ColumnExplorerSection({
       </div>
     </section>
   );
-}
+});

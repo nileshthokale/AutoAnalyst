@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   DASHBOARD_SECTION_ITEMS,
   DASHBOARD_STYLES,
@@ -15,14 +15,16 @@ interface DashboardToolbarProps {
   onChangeStyle: (style: DashboardStyle) => void;
   onToggleSection: (key: DashboardSectionKey) => void;
   onResetSections: () => void;
+  onPrefetchStyleViews?: () => void;
   darkSurface?: boolean;
 }
 
-export function DashboardToolbar({
+export const DashboardToolbar = memo(function DashboardToolbar({
   prefs,
   onChangeStyle,
   onToggleSection,
   onResetSections,
+  onPrefetchStyleViews,
   darkSurface = false,
 }: DashboardToolbarProps) {
   const [customiseOpen, setCustomiseOpen] = useState(false);
@@ -75,6 +77,8 @@ export function DashboardToolbar({
       <div
         role="tablist"
         aria-label="Dashboard style"
+        onPointerEnter={onPrefetchStyleViews}
+        onTouchStart={onPrefetchStyleViews}
         className={`hidden md:inline-flex items-center gap-1 p-1 rounded-full ${shellClass}`}
       >
         {DASHBOARD_STYLES.map((item) => {
@@ -86,6 +90,7 @@ export function DashboardToolbar({
               role="tab"
               aria-selected={active}
               onClick={() => onChangeStyle(item.id)}
+              onFocus={onPrefetchStyleViews}
               title={item.description}
               className={`h-9 px-3.5 lg:px-4 rounded-full text-xs tracking-[0.02em] whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
                 active ? activeTabClass : inactiveTabClass
@@ -106,6 +111,8 @@ export function DashboardToolbar({
           id={darkSurface ? 'present-style-select' : 'dashboard-style-select'}
           aria-label="Dashboard style"
           value={prefs.style}
+          onFocus={onPrefetchStyleViews}
+          onTouchStart={onPrefetchStyleViews}
           onChange={(e) => onChangeStyle(e.target.value as DashboardStyle)}
           className={`w-full min-h-[44px] h-11 px-4 rounded-full text-sm font-medium cursor-pointer ${shellClass}`}
         >
@@ -214,7 +221,7 @@ export function DashboardToolbar({
       </div>
     </div>
   );
-}
+});
 
 export function isSectionResetNeeded(sections: DashboardPreferences['sections']): boolean {
   return DASHBOARD_SECTION_ITEMS.some(

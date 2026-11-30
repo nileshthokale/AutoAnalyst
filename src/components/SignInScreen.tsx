@@ -1,3 +1,4 @@
+import { lazy, memo, Suspense } from 'react';
 import type { HistoryEntrySummary } from '../engine/historyStore';
 import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
 import type { SampleDatasetMeta } from '../engine/sampleCatalog';
@@ -5,11 +6,16 @@ import { AuroraHero } from './AuroraHero';
 import { HomeHistorySection } from './HomeHistorySection';
 import { MarqueeStrip } from './MarqueeStrip';
 import { ScrollReveal } from './MotionPrimitives';
-import { SeoLandingContent } from './SeoLandingContent';
+
+const SeoLandingContent = lazy(() =>
+  import('./SeoLandingContent').then((m) => ({ default: m.SeoLandingContent }))
+);
 
 interface SignInScreenProps {
   onOpenLogin: () => void;
   onSampleSelected: (sample: SampleDatasetMeta) => void;
+  onPrefetchDashboard?: () => void;
+  onPrefetchLogin?: () => void;
   heroAnimateDelay?: number;
   onOpenPrivacy?: () => void;
   historyEntries?: HistoryEntrySummary[];
@@ -39,9 +45,11 @@ const HOW_IT_WORKS_STEPS = [
   },
 ];
 
-export function SignInScreen({
+export const SignInScreen = memo(function SignInScreen({
   onOpenLogin,
   onSampleSelected,
+  onPrefetchDashboard,
+  onPrefetchLogin,
   heroAnimateDelay = 0.08,
   onOpenPrivacy,
   historyEntries = [],
@@ -111,6 +119,9 @@ export function SignInScreen({
               <a
                 href="/login"
                 onClick={handleLoginLinkClick}
+                onPointerEnter={onPrefetchLogin}
+                onTouchStart={onPrefetchLogin}
+                onFocus={onPrefetchLogin}
                 className="h-13 px-7 rounded-full bg-[#F7F3EA] text-[#111114] hover:opacity-90 transition-opacity text-sm font-medium inline-flex items-center justify-center gap-2.5 whitespace-nowrap cursor-pointer"
               >
                 <span>Sign in or create free account</span>
@@ -153,6 +164,9 @@ export function SignInScreen({
                 <button
                   type="button"
                   onClick={() => onSampleSelected(sample)}
+                  onPointerEnter={onPrefetchDashboard}
+                  onTouchStart={onPrefetchDashboard}
+                  onFocus={onPrefetchDashboard}
                   className="card-invert rounded-[24px] text-left flex flex-col justify-between min-h-[260px] md:min-h-[340px] xl:min-h-[420px] p-6 md:p-8 lg:p-9 xl:p-12 w-full cursor-pointer"
                 >
                   <div>
@@ -245,8 +259,10 @@ export function SignInScreen({
         </div>
       </section>
 
-      {/* 5. SEO Product Guide, Use Cases, Honest Comparison & FAQ */}
-      <SeoLandingContent />
+      {/* 5. SEO Product Guide, Use Cases, Honest Comparison & FAQ (lazy below-the-fold) */}
+      <Suspense fallback={null}>
+        <SeoLandingContent />
+      </Suspense>
     </main>
   );
-}
+});

@@ -1,8 +1,7 @@
-import { motion } from 'motion/react';
 import { formatIndianNumber } from '../engine/formatters';
 import type { AnalysisProgress } from '../engine/types';
 import { LIVE_PROGRESS_ROW_THRESHOLD } from '../engine/uploadLimits';
-import { EDITORIAL_EASE, HeroBlock, HeroLines } from './MotionPrimitives';
+import { HeroBlock, HeroLines } from './MotionPrimitives';
 
 export const PROCESSING_STAGES = [
   { id: 'convert', label: 'Converting file', detail: 'Parsing rows in chunks and building clean table structure' },
@@ -85,15 +84,13 @@ export function ProcessingScreen({
                 aria-label="Analysis progress"
                 className="mt-8 sm:mt-10 h-2 w-full rounded-full bg-[var(--band-chart-track)] overflow-hidden"
               >
-                <motion.div
-                  className="h-full rounded-full"
+                <div
+                  className="h-full w-full rounded-full origin-left transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
                   style={{
+                    transform: `scaleX(${Math.max(0.08, progressPct / 100)})`,
                     background:
                       'linear-gradient(90deg, var(--band-chart-primary) 0%, var(--band-chart-tertiary) 55%, var(--band-chart-secondary) 100%)',
                   }}
-                  initial={{ width: '8%' }}
-                  animate={{ width: `${progressPct}%` }}
-                  transition={{ duration: 0.3, ease: EDITORIAL_EASE }}
                 />
               </div>
             </HeroBlock>
@@ -105,15 +102,10 @@ export function ProcessingScreen({
                 const isCurrent = index === activeStageIndex;
 
                 return (
-                  <motion.li
+                  <li
                     key={stage.id}
-                    initial={{ opacity: 0.35, y: 8 }}
-                    animate={{
-                      opacity: isDone || isCurrent ? 1 : 0.38,
-                      y: 0,
-                    }}
-                    transition={{ duration: 0.38, delay: index * 0.03, ease: EDITORIAL_EASE }}
-                    className={`flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 rounded-[12px] transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                    style={{ opacity: isDone || isCurrent ? 1 : 0.38 }}
+                    className={`flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 rounded-[12px] transition-opacity duration-200 ${
                       isCurrent
                         ? 'bg-[var(--band-bg)] border border-[var(--line-hairline)]'
                         : 'border border-transparent'
@@ -134,7 +126,7 @@ export function ProcessingScreen({
                     <span className="meta-key shrink-0 pl-8 sm:pl-6">
                       {isDone ? 'Done' : isCurrent ? 'Running' : 'Queued'}
                     </span>
-                  </motion.li>
+                  </li>
                 );
               })}
             </ol>

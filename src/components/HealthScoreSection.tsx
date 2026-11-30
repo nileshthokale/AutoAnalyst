@@ -1,15 +1,8 @@
-import { useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { memo, useState } from 'react';
 import { formatIndianNumber } from '../engine/formatters';
 import type { AnalysisReport } from '../engine/types';
 import { AnimatedNumber } from './AnimatedNumber';
-import {
-  AccordionPanel,
-  EDITORIAL_EASE,
-  PlusToggleIcon,
-  ScrollReveal,
-  VIEWPORT_ONCE,
-} from './MotionPrimitives';
+import { AccordionPanel, PlusToggleIcon, ScrollReveal } from './MotionPrimitives';
 
 interface HealthScoreSectionProps {
   report: AnalysisReport;
@@ -17,14 +10,13 @@ interface HealthScoreSectionProps {
   sectionNumber?: string;
 }
 
-export function HealthScoreSection({
+export const HealthScoreSection = memo(function HealthScoreSection({
   report,
   bandClass = 'band-contrast',
   sectionNumber = '05',
 }: HealthScoreSectionProps) {
   const { health, cleaningLog, skippedColumns } = report;
   const [showLog, setShowLog] = useState(true);
-  const prefersReduced = useReducedMotion();
 
   // Semicircular SVG gauge geometry
   const radius = 80;
@@ -80,17 +72,14 @@ export function HealthScoreSection({
                     strokeWidth="12"
                     strokeLinecap="round"
                   />
-                  <motion.path
+                  <path
                     d="M 20 100 A 80 80 0 0 1 180 100"
                     fill="none"
                     stroke="url(#healthAuroraGrad)"
                     strokeWidth="12"
                     strokeLinecap="round"
                     strokeDasharray={circumference}
-                    initial={prefersReduced ? false : { strokeDashoffset: circumference }}
-                    whileInView={{ strokeDashoffset: strokeOffset }}
-                    viewport={VIEWPORT_ONCE}
-                    transition={{ duration: 0.9, ease: EDITORIAL_EASE }}
+                    strokeDashoffset={strokeOffset}
                   />
                 </svg>
                 <div className="absolute inset-x-0 bottom-0 flex flex-col items-center">
@@ -225,4 +214,4 @@ export function HealthScoreSection({
       </div>
     </section>
   );
-}
+});

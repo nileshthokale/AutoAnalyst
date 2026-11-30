@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { formatMeasure, formatPercent } from '../engine/formatters';
 import type { AnalysisReport } from '../engine/types';
 import { ScrollReveal } from './MotionPrimitives';
@@ -8,7 +9,7 @@ interface ManagerQuestionsSectionProps {
   sectionNumber?: string;
 }
 
-export function ManagerQuestionsSection({
+export const ManagerQuestionsSection = memo(function ManagerQuestionsSection({
   report,
   bandClass = 'band-contrast',
   sectionNumber = '01',
@@ -148,4 +149,4 @@ export function ManagerQuestionsSection({
       </div>
     </section>
   );
-}
+});

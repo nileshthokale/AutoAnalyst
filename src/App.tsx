@@ -3,10 +3,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { NavTarget, ThemeMode } from './components/Header';
 import { HeroBlock, HeroLines } from './components/MotionPrimitives';
-import { LoginPage } from './components/LoginPage';
-import { NotFoundPage } from './components/NotFoundPage';
 import { Preloader } from './components/Preloader';
-import { SignInScreen } from './components/SignInScreen';
 import { UploadScreen } from './components/UploadScreen';
 import { disableGoogleAutoSelect, isSafeHttpsUrl } from './engine/googleAuth';
 import {
@@ -14,10 +11,9 @@ import {
   deleteHistoryEntry,
   getHistoryEntry,
   listHistorySummaries,
-  migrateLegacyHistoryToAccount,
   saveAnalysisToHistory,
 } from './engine/historyStore';
-import type { HistoryEntrySummary, HistoryScope } from './engine/historyStore';
+import type { HistoryEntrySummary } from './engine/historyStore';
 import { detectLocalMode, isLocalHostname } from './engine/mode';
 import {
   applyDocumentSeo,
@@ -43,7 +39,7 @@ import {
 } from './engine/uploadLimits';
 import type { HistoryViewMeta } from './components/ReportView';
 
-// Lazy-loaded heavy routes & dashboard components (not included in initial landing bundle)
+// Lazy-loaded heavy routes & views (not downloaded on initial landing paint)
 const ReportView = lazy(() =>
   import('./components/ReportView').then((m) => ({ default: m.ReportView }))
 );
@@ -65,6 +61,42 @@ const MiniToolsPage = lazy(() =>
 const GuidesPage = lazy(() =>
   import('./components/GuidesPage').then((m) => ({ default: m.GuidesPage }))
 );
+const LoginPage = lazy(() =>
+  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('./components/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+const SignInScreen = lazy(() =>
+  import('./components/SignInScreen').then((m) => ({ default: m.SignInScreen }))
+);
+
+// Idempotent chunk prefetchers triggered on hover / touch / focus
+const prefetchedSet = new Set<string>();
+function prefetchOnce(key: string, loader: () => Promise<unknown>) {
+  if (prefetchedSet.has(key)) return;
+  prefetchedSet.add(key);
+  void loader().catch(() => {
+    prefetchedSet.delete(key);
+  });
+}
+
+function prefetchDashboardChunks() {
+  prefetchOnce('report', () => import('./components/ReportView'));
+  prefetchOnce('analyzer', () => import('./engine/analyzer'));
+  prefetchOnce('samples', () => import('./engine/samples'));
+}
+
+function prefetchHistoryChunk() {
+  prefetchOnce('history', () => import('./components/HistoryPage'));
+}
+
+function prefetchLoginChunk() {
+  prefetchOnce('login', () => import('./components/LoginPage'));
+}
 
 type AppStep =
   | 'signin'
@@ -82,14 +114,7 @@ const PROCESSING_STAGE_COUNT = 6;
 
 type LoginReturnTarget =
   | { kind: 'public-path'; pathname: string }
-  | {
-      kind: 'app-step';
-      step: AppStep;
-      activeNav: NavTarget;
-      scrollId?: string;
-      scrollY?: number;
-      sampleId?: string;
-    };
+  | { kind: 'app-step'; step: AppStep; activeNav: NavTarget; scrollId?: string };
 
 function saveLoginReturnTarget(target: LoginReturnTarget | null): void {
   if (typeof window === 'undefined') return;
@@ -114,23 +139,11 @@ function loadLoginReturnTarget(): LoginReturnTarget | null {
       return { kind: 'public-path', pathname: parsed.pathname };
     }
     if (parsed.kind === 'app-step' && typeof parsed.step === 'string' && typeof parsed.activeNav === 'string') {
-      const appParsed = parsed as {
-        step: AppStep;
-        activeNav: NavTarget;
-        scrollId?: unknown;
-        scrollY?: unknown;
-        sampleId?: unknown;
-      };
       return {
         kind: 'app-step',
-        step: appParsed.step,
-        activeNav: appParsed.activeNav,
-        scrollId: typeof appParsed.scrollId === 'string' ? appParsed.scrollId : undefined,
-        scrollY:
-          typeof appParsed.scrollY === 'number' && Number.isFinite(appParsed.scrollY) && appParsed.scrollY >= 0
-            ? appParsed.scrollY
-            : undefined,
-        sampleId: typeof appParsed.sampleId === 'string' ? appParsed.sampleId : undefined,
+        step: parsed.step as AppStep,
+        activeNav: parsed.activeNav as NavTarget,
+        scrollId: typeof parsed.scrollId === 'string' ? parsed.scrollId : undefined,
       };
     }
   } catch {
@@ -289,61 +302,23 @@ export default function App() {
   const [processingProgress, setProcessingProgress] = useState<AnalysisProgress | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const processingTimerRef = useRef<number | null>(null);
-  const themeTransitionTimerRef = useRef<number | null>(null);
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
-  const pendingScrollYRef = useRef<number | null>(null);
-  const activeSampleIdRef = useRef<string | null>(null);
   const loginReturnRef = useRef<LoginReturnTarget | null>(loadLoginReturnTarget());
   const analyzerModuleRef = useRef<typeof import('./engine/analyzer') | null>(null);
+  const historyReportCacheRef = useRef<
+    Map<string, { report: AnalysisReport; meta: HistoryViewMeta }>
+  >(new Map());
 
-  const verifiedUser = isLocalMode || sessionVerified ? user : null;
-  const historyScope: HistoryScope | null = isLocalMode
-    ? { kind: 'local' }
-    : verifiedUser?.mode === 'live' && verifiedUser.email
-      ? { kind: 'account', email: verifiedUser.email.trim().toLowerCase() }
-      : !user
-        ? { kind: 'guest' }
-        : null;
-  const historyScopeKey =
-    historyScope === null
-      ? 'pending'
-      : historyScope.kind === 'account'
-        ? `account:${historyScope.email}`
-        : historyScope.kind;
-
-  const historyScopeRef = useRef<HistoryScope | null>(historyScope);
-  historyScopeRef.current = historyScope;
-  const historyLoadSeqRef = useRef<number>(0);
-
-  const refreshHistory = useCallback(async (explicitScope?: HistoryScope | null) => {
-    const targetScope = explicitScope !== undefined ? explicitScope : historyScopeRef.current;
-    const seq = ++historyLoadSeqRef.current;
-    if (!targetScope) {
-      setHistoryEntries([]);
-      setHistoryLoading(true);
-      return;
-    }
-    try {
-      if (targetScope.kind === 'account') {
-        await migrateLegacyHistoryToAccount(targetScope.email);
-      }
-      const items = await listHistorySummaries(targetScope);
-      if (historyLoadSeqRef.current !== seq) return;
-      setHistoryEntries(items);
-      setHistoryLoading(false);
-    } catch {
-      if (historyLoadSeqRef.current !== seq) return;
-      setHistoryEntries([]);
-      setHistoryLoading(false);
-    }
+  const refreshHistory = useCallback(async () => {
+    const items = await listHistorySummaries();
+    setHistoryEntries(items);
+    setHistoryLoading(false);
   }, []);
 
   useEffect(() => {
-    setHistoryEntries([]);
-    setHistoryLoading(true);
-    void refreshHistory(historyScopeRef.current);
-  }, [historyScopeKey, refreshHistory]);
+    void refreshHistory();
+  }, [refreshHistory]);
 
   const loadAnalyzerModule = useCallback(async () => {
     if (!analyzerModuleRef.current) {
@@ -374,9 +349,6 @@ export default function App() {
   useEffect(() => {
     return () => {
       clearProcessingTimer();
-      if (themeTransitionTimerRef.current !== null) {
-        window.clearTimeout(themeTransitionTimerRef.current);
-      }
       if (gatedToastTimerRef.current !== null) {
         window.clearTimeout(gatedToastTimerRef.current);
       }
@@ -533,14 +505,14 @@ export default function App() {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
+      } else if (next.kind !== 'login' && next.kind !== 'reset-password' && next.kind !== 'not-found') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isLocalMode, sessionVerified, user, syncHistoryPath]);
+  }, [isLocalMode, user, syncHistoryPath]);
 
   const navigateToPath = useCallback(
     (path: string) => {
@@ -563,7 +535,11 @@ export default function App() {
         setActiveNav('tools');
       } else if (nextRoute.kind === 'guides-index' || nextRoute.kind === 'guide') {
         setActiveNav('guides');
-      } else if (nextRoute.kind !== 'login' && nextRoute.kind !== 'not-found') {
+      } else if (
+        nextRoute.kind !== 'login' &&
+        nextRoute.kind !== 'reset-password' &&
+        nextRoute.kind !== 'not-found'
+      ) {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -571,6 +547,7 @@ export default function App() {
     [clearGatedToast, isLocalMode, syncHistoryPath]
   );
 
+  const verifiedUser = isLocalMode || sessionVerified ? user : null;
   const isLiveGuest = !isLocalMode && (!verifiedUser || verifiedUser.mode === 'local');
   const isGuestSampleActive =
     isLiveGuest &&
@@ -605,29 +582,49 @@ export default function App() {
     }
   }, [user, verifiedUser, step, cleaningContext, report, activeHistoryMeta]);
 
-  const toggleTheme = () => {
-    const root = document.documentElement;
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (!prefersReduced) {
-      root.classList.add('theme-transition');
-      if (themeTransitionTimerRef.current !== null) {
-        window.clearTimeout(themeTransitionTimerRef.current);
-      }
-      themeTransitionTimerRef.current = window.setTimeout(() => {
-        root.classList.remove('theme-transition');
-        themeTransitionTimerRef.current = null;
-      }, 460);
-    }
-
+  // Pure CSS-level theme toggle: synchronous <html> class flip (<16ms), zero mid-transition grey flash, zero chart remounting
+  const themeInstantTimerRef = useRef<number | null>(null);
+  const toggleTheme = useCallback(() => {
     setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      const root = document.documentElement;
+      if (themeInstantTimerRef.current !== null) {
+        window.cancelAnimationFrame(themeInstantTimerRef.current);
+      }
+      root.classList.add('theme-instant');
+      root.classList.toggle('dark', next === 'dark');
+      themeInstantTimerRef.current = window.requestAnimationFrame(() => {
+        themeInstantTimerRef.current = window.requestAnimationFrame(() => {
+          root.classList.remove('theme-instant');
+          themeInstantTimerRef.current = null;
+        });
+      });
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage restrictions
+      }
       return next;
     });
-  };
+  }, []);
+
+  const handlePrefetchTarget = useCallback((target: NavTarget | 'login') => {
+    if (target === 'dashboard' || target === 'analyse' || target === 'samples') {
+      prefetchDashboardChunks();
+    } else if (target === 'history') {
+      prefetchHistoryChunk();
+    } else if (target === 'login') {
+      prefetchLoginChunk();
+    } else if (target === 'how-it-works') {
+      prefetchOnce('how-it-works', () => import('./components/HowItWorksPage'));
+    } else if (target === 'privacy') {
+      prefetchOnce('privacy', () => import('./components/PrivacyPage'));
+    } else if (target === 'guides') {
+      prefetchOnce('guides', () => import('./components/GuidesPage'));
+    } else if (target === 'tools') {
+      prefetchOnce('tools', () => import('./components/MiniToolsPage'));
+    }
+  }, []);
 
   const scrollToElement = (id: string, deferForStepChange = false) => {
     if (deferForStepChange) {
@@ -649,7 +646,6 @@ export default function App() {
     clearProcessingTimer();
     clearGatedToast();
     pendingScrollIdRef.current = null;
-    pendingScrollYRef.current = null;
 
     if (isLocalMode) {
       window.history.replaceState({}, '', '/');
@@ -682,12 +678,6 @@ export default function App() {
           kind: 'app-step',
           step,
           activeNav,
-          scrollY:
-            step === 'dashboard' && typeof window !== 'undefined'
-              ? Math.round(window.scrollY)
-              : undefined,
-          sampleId:
-            step === 'dashboard' ? (activeSampleIdRef.current ?? undefined) : undefined,
         };
       } else {
         resolvedReturn = {
@@ -715,24 +705,9 @@ export default function App() {
     if (!isLocalMode && !hasSignedTokenFormat(profile.sessionToken)) {
       return;
     }
-    const normalizedProfile: UserProfile =
-      profile.mode === 'live'
-        ? { ...profile, email: profile.email.trim().toLowerCase() }
-        : profile;
-    saveLiveUser(normalizedProfile);
+    saveLiveUser(profile);
     clearGatedToast();
-    historyLoadSeqRef.current += 1;
-    setHistoryEntries([]);
-    setHistoryLoading(true);
-    // Clear any previously opened guest history entry so it never carries over into the signed-in account
-    const keepGuestSampleReport = activeHistoryMeta === null && report?.fileFormat === 'Sample';
-    if (!keepGuestSampleReport) {
-      setActiveHistoryMeta(null);
-      setReport(null);
-      setCleaningContext(null);
-      setOverrides({});
-    }
-    setUser(normalizedProfile);
+    setUser(profile);
     setSessionVerified(true);
     setLoginNotice(null);
     setUploadError(null);
@@ -743,7 +718,11 @@ export default function App() {
 
     if (target?.kind === 'public-path') {
       const destRoute = parsePublicRoute(target.pathname);
-      if (destRoute.kind !== 'login' && destRoute.kind !== 'not-found') {
+      if (
+        destRoute.kind !== 'login' &&
+        destRoute.kind !== 'reset-password' &&
+        destRoute.kind !== 'not-found'
+      ) {
         syncHistoryPath(target.pathname, true);
         setPublicRoute(destRoute);
         setStep('upload');
@@ -763,36 +742,18 @@ export default function App() {
     setPublicRoute({ kind: 'app' });
 
     if (target?.kind === 'app-step') {
-      if (target.step === 'dashboard' && !keepGuestSampleReport && target.sampleId) {
-        const matchingSample = SAMPLE_CATALOG.find((s) => s.id === target.sampleId);
-        if (matchingSample) {
-          pendingScrollYRef.current =
-            typeof target.scrollY === 'number' && target.scrollY > 0 ? target.scrollY : null;
-          void handleSampleSelected(matchingSample);
-          return;
-        }
-      }
-      const destStep =
-        target.step === 'signin' || (target.step === 'dashboard' && !keepGuestSampleReport)
-          ? 'upload'
-          : target.step;
+      const destStep = target.step === 'signin' ? 'upload' : target.step;
       setStep(destStep);
-      setActiveNav(destStep === 'upload' && target.activeNav === 'dashboard' ? 'home' : target.activeNav);
+      setActiveNav(target.activeNav);
       if (target.scrollId) {
         pendingScrollIdRef.current = target.scrollId;
-      } else if (
-        destStep === 'dashboard' &&
-        typeof target.scrollY === 'number' &&
-        target.scrollY > 0
-      ) {
-        pendingScrollYRef.current = target.scrollY;
       } else {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
       return;
     }
 
-    if (keepGuestSampleReport) {
+    if (report?.fileFormat === 'Sample' || activeHistoryMeta !== null) {
       setStep('dashboard');
       setActiveNav('dashboard');
     } else {
@@ -808,13 +769,8 @@ export default function App() {
     clearSavedLiveUser();
     disableGoogleAutoSelect();
     pendingScrollIdRef.current = null;
-    pendingScrollYRef.current = null;
-    activeSampleIdRef.current = null;
     loginReturnRef.current = null;
     saveLoginReturnTarget(null);
-    historyLoadSeqRef.current += 1;
-    setHistoryEntries([]);
-    setHistoryLoading(true);
     setSessionVerified(false);
     setUser(null);
     setCleaningContext(null);
@@ -875,7 +831,7 @@ export default function App() {
         setLoginNotice(null);
         setStep('dashboard');
         setActiveNav('dashboard');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: 'auto' });
         return;
       }
 
@@ -895,7 +851,7 @@ export default function App() {
           scrollToElement('section-samples', changingStep);
         } else {
           pendingScrollIdRef.current = null;
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.scrollTo({ top: 0, behavior: 'auto' });
         }
         return;
       }
@@ -928,7 +884,7 @@ export default function App() {
     if (target === 'dashboard') {
       pendingScrollIdRef.current = null;
       setStep('dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
       return;
     }
 
@@ -936,7 +892,7 @@ export default function App() {
     setStep('upload');
     if (target === 'home') {
       pendingScrollIdRef.current = null;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     } else if (target === 'analyse') {
       scrollToElement('section-upload', changingStep);
     } else if (target === 'samples') {
@@ -950,55 +906,23 @@ export default function App() {
     computedReport: AnalysisReport,
     context: CleaningContext,
     reportChunkPromise: Promise<unknown>,
-    skipDwellAnimation: boolean
+    _skipDwellAnimation: boolean
   ) => {
     setCleaningContext(context);
 
-    // Automatically persist completed analysis to this account's (or guest/local) IndexedDB database
-    const saveScope = historyScopeRef.current;
-    if (saveScope) {
-      void saveAnalysisToHistory(computedReport, saveScope).then(() => {
-        void refreshHistory();
-      });
-    }
+    // Automatically persist completed analysis to device-only IndexedDB history (signed-in, guest-sample, and local modes)
+    void saveAnalysisToHistory(computedReport).then(() => {
+      void refreshHistory();
+    });
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReduced || skipDwellAnimation) {
-      await reportChunkPromise;
-      setProcessingProgress(null);
-      setReport(computedReport);
-      setStep('dashboard');
-      setActiveNav('dashboard');
-      if (pendingScrollYRef.current === null) {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }
-      return;
-    }
-
-    const totalStages = PROCESSING_STAGE_COUNT;
-    let stage = 0;
-    const stepDelay = 650; // Minimum readable dwell time per stage (~3.9s across all 6 stages)
-
-    processingTimerRef.current = window.setInterval(() => {
-      stage += 1;
-      if (stage < totalStages) {
-        setProcessingStage(stage);
-      } else {
-        clearProcessingTimer();
-        reportChunkPromise.finally(() => {
-          setProcessingProgress(null);
-          setReport(computedReport);
-          setStep('dashboard');
-          setActiveNav('dashboard');
-          if (pendingScrollYRef.current === null) {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }
-        });
-      }
-    }, stepDelay);
+    // Open the finished dashboard immediately once the ReportView chunk is ready (no artificial dwell wait)
+    setProcessingStage(PROCESSING_STAGE_COUNT - 1);
+    await reportChunkPromise;
+    setProcessingProgress(null);
+    setReport(computedReport);
+    setStep('dashboard');
+    setActiveNav('dashboard');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const runAnalysisPipeline = async (parsed: ParsedDataset) => {
@@ -1067,13 +991,38 @@ export default function App() {
   };
 
   const handleOpenHistoryEntry = async (id: string) => {
-    const scope = historyScopeRef.current;
-    if (!scope) return;
-    const entry = await getHistoryEntry(id, scope);
+    // Serve instantly from memory cache if already loaded
+    const cached = historyReportCacheRef.current.get(id);
+    if (cached) {
+      if (publicRoute.kind !== 'app') {
+        syncHistoryPath('/');
+        setPublicRoute({ kind: 'app' });
+      }
+      clearProcessingTimer();
+      clearGatedToast();
+      pendingScrollIdRef.current = null;
+      setUploadError(null);
+      setCleaningContext(null);
+      setOverrides({});
+      setReport(cached.report);
+      setActiveHistoryMeta(cached.meta);
+      setStep('dashboard');
+      setActiveNav('dashboard');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+
+    const entry = await getHistoryEntry(id);
     if (!entry) {
       void refreshHistory();
       return;
     }
+    const meta: HistoryViewMeta = {
+      id: entry.id,
+      savedAt: entry.savedAt,
+      summaryOnly: entry.summaryOnly,
+    };
+    historyReportCacheRef.current.set(id, { report: entry.report, meta });
     if (publicRoute.kind !== 'app') {
       syncHistoryPath('/');
       setPublicRoute({ kind: 'app' });
@@ -1081,33 +1030,25 @@ export default function App() {
     clearProcessingTimer();
     clearGatedToast();
     pendingScrollIdRef.current = null;
-    pendingScrollYRef.current = null;
-    activeSampleIdRef.current = null;
     setUploadError(null);
     setCleaningContext(null);
     setOverrides({});
     setReport(entry.report);
-    setActiveHistoryMeta({
-      id: entry.id,
-      savedAt: entry.savedAt,
-      summaryOnly: entry.summaryOnly,
-    });
+    setActiveHistoryMeta(meta);
     setStep('dashboard');
     setActiveNav('dashboard');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleDeleteHistoryEntry = async (id: string) => {
-    const scope = historyScopeRef.current;
-    if (!scope) return;
-    await deleteHistoryEntry(id, scope);
+    historyReportCacheRef.current.delete(id);
+    await deleteHistoryEntry(id);
     setHistoryEntries((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleClearAllHistory = async () => {
-    const scope = historyScopeRef.current;
-    if (!scope) return;
-    await clearAllHistory(scope);
+    historyReportCacheRef.current.clear();
+    await clearAllHistory();
     setHistoryEntries([]);
   };
 
@@ -1127,8 +1068,6 @@ export default function App() {
 
     clearProcessingTimer();
     pendingScrollIdRef.current = null;
-    pendingScrollYRef.current = null;
-    activeSampleIdRef.current = null;
     setUploadError(null);
     setActiveHistoryMeta(null);
     setCleaningContext(null);
@@ -1198,7 +1137,6 @@ export default function App() {
       return;
     }
     setUploadError(null);
-    activeSampleIdRef.current = null;
     try {
       const { parsePastedTableText } = await import('./engine/parsers');
       const parsed = parsePastedTableText(text);
@@ -1222,44 +1160,101 @@ export default function App() {
       setPublicRoute({ kind: 'app' });
     }
     setUploadError(null);
-    activeSampleIdRef.current = sample.id;
     const { buildSampleById } = await import('./engine/samples');
     const parsed = buildSampleById(sample.id);
     await runAnalysisPipeline(parsed);
   };
 
-  const handleOverrideColumn = async (colName: string, newType: ColumnType | 'SKIP') => {
-    if (!cleaningContext || !report) return;
-    const nextOverrides = { ...overrides, [colName]: newType };
-    setOverrides(nextOverrides);
-    const mod = await loadAnalyzerModule();
-    const updatedReport = mod.rebuildReportWithOverrides(
-      report.cleanedRows,
-      cleaningContext,
-      nextOverrides
-    );
-    setReport(updatedReport);
-    const saveScope = historyScopeRef.current;
-    if (saveScope) {
-      void saveAnalysisToHistory(updatedReport, saveScope).then(() => {
+  const cleaningContextRef = useRef(cleaningContext);
+  cleaningContextRef.current = cleaningContext;
+  const reportRef = useRef(report);
+  reportRef.current = report;
+  const overridesRef = useRef(overrides);
+  overridesRef.current = overrides;
+  const handleNavigateRef = useRef(handleNavigate);
+  handleNavigateRef.current = handleNavigate;
+  const openLoginPageRef = useRef(openLoginPage);
+  openLoginPageRef.current = openLoginPage;
+  const isLiveGuestRef = useRef(isLiveGuest);
+  isLiveGuestRef.current = isLiveGuest;
+
+  const handleOverrideColumn = useCallback(
+    async (colName: string, newType: ColumnType | 'SKIP') => {
+      const ctx = cleaningContextRef.current;
+      const curReport = reportRef.current;
+      if (!ctx || !curReport) return;
+      const nextOverrides = { ...overridesRef.current, [colName]: newType };
+      setOverrides(nextOverrides);
+      const mod = await loadAnalyzerModule();
+      const updatedReport = mod.rebuildReportWithOverrides(
+        curReport.cleanedRows,
+        ctx,
+        nextOverrides
+      );
+      setReport(updatedReport);
+      void saveAnalysisToHistory(updatedReport).then(() => {
         void refreshHistory();
       });
-    }
-  };
+    },
+    [loadAnalyzerModule, refreshHistory]
+  );
 
-  const handleResetOverrides = async () => {
-    if (!cleaningContext || !report) return;
+  const handleResetOverrides = useCallback(async () => {
+    const ctx = cleaningContextRef.current;
+    const curReport = reportRef.current;
+    if (!ctx || !curReport) return;
     setOverrides({});
     const mod = await loadAnalyzerModule();
-    const updatedReport = mod.rebuildReportWithOverrides(report.cleanedRows, cleaningContext, {});
+    const updatedReport = mod.rebuildReportWithOverrides(curReport.cleanedRows, ctx, {});
     setReport(updatedReport);
-    const saveScope = historyScopeRef.current;
-    if (saveScope) {
-      void saveAnalysisToHistory(updatedReport, saveScope).then(() => {
-        void refreshHistory();
+    void saveAnalysisToHistory(updatedReport).then(() => {
+      void refreshHistory();
+    });
+  }, [loadAnalyzerModule, refreshHistory]);
+
+  const handleGuestSignIn = useCallback(() => {
+    openLoginPageRef.current({
+      returnTarget: {
+        kind: 'app-step',
+        step: 'dashboard',
+        activeNav: 'dashboard',
+      },
+    });
+  }, []);
+
+  const handleGuestExportAttempt = useCallback(() => {
+    openLoginPageRef.current({
+      featureName: 'downloads and exports',
+      returnTarget: {
+        kind: 'app-step',
+        step: 'dashboard',
+        activeNav: 'dashboard',
+      },
+    });
+  }, []);
+
+  const handleOpenHistoryFromReport = useCallback(() => {
+    handleNavigateRef.current('history');
+  }, []);
+
+  const handleAnalyseNewFileFromReport = useCallback(() => {
+    if (isLiveGuestRef.current) {
+      openLoginPageRef.current({
+        featureName: 'Upload',
+        returnTarget: {
+          kind: 'app-step',
+          step: 'upload',
+          activeNav: 'analyse',
+          scrollId: 'section-upload',
+        },
       });
+      return;
     }
-  };
+    setUploadError(null);
+    setStep('upload');
+    setActiveNav('analyse');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
 
   const effectiveStep: AppStep =
     isLiveGuest &&
@@ -1275,56 +1270,33 @@ export default function App() {
       ? `not-found-${publicRoute.pathname}`
       : publicRoute.kind === 'login'
         ? 'login'
-        : publicRoute.kind === 'tool'
-          ? `tool-${publicRoute.toolId}`
-          : publicRoute.kind === 'guides-index'
-            ? 'guides-index'
-            : publicRoute.kind === 'guide'
-              ? `guide-${publicRoute.slug}`
-              : effectiveStep === 'dashboard'
-                ? report
-                  ? `dashboard-${report.id}`
-                  : 'dashboard-empty'
-                : effectiveStep;
+        : publicRoute.kind === 'reset-password'
+          ? 'reset-password'
+          : publicRoute.kind === 'tool'
+            ? `tool-${publicRoute.toolId}`
+            : publicRoute.kind === 'guides-index'
+              ? 'guides-index'
+              : publicRoute.kind === 'guide'
+                ? `guide-${publicRoute.slug}`
+                : effectiveStep === 'dashboard'
+                  ? report
+                    ? `dashboard-${report.id}`
+                    : 'dashboard-empty'
+                  : effectiveStep;
 
   const hasMountedRef = useRef(false);
   useEffect(() => {
     hasMountedRef.current = true;
     const id = pendingScrollIdRef.current;
-    if (id) {
-      pendingScrollIdRef.current = null;
-      window.requestAnimationFrame(() => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      });
-      return;
-    }
-
-    const targetY = pendingScrollYRef.current;
-    if (targetY !== null && publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report) {
-      pendingScrollYRef.current = null;
-      let cancelled = false;
-      let attempts = 0;
-      const restoreScroll = () => {
-        if (cancelled) return;
-        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        if (maxScroll >= targetY || attempts >= 18) {
-          window.scrollTo({ top: Math.min(targetY, maxScroll), behavior: 'auto' });
-          return;
-        }
-        attempts += 1;
-        window.requestAnimationFrame(restoreScroll);
-      };
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(restoreScroll);
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-  }, [screenKey, publicRoute.kind, effectiveStep, report]);
+    if (!id) return;
+    pendingScrollIdRef.current = null;
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  }, [screenKey]);
 
   const isFirstHomePreloader =
     publicRoute.kind === 'app' &&
@@ -1339,11 +1311,14 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         activeNav={
-          publicRoute.kind === 'not-found' || publicRoute.kind === 'login'
+          publicRoute.kind === 'not-found' ||
+          publicRoute.kind === 'login' ||
+          publicRoute.kind === 'reset-password'
             ? null
             : activeNav
         }
         onNavigate={handleNavigate}
+        onPrefetchTarget={handlePrefetchTarget}
         onOpenLogin={() => openLoginPage()}
         onSignOut={handleSignOut}
         isLocalMode={isLocalMode}
@@ -1376,23 +1351,57 @@ export default function App() {
       )}
 
       <div className="flex-1">
-        <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
+        {/* Persistent cached ReportView: stays mounted while visiting History/Home so returning to Dashboard is instant with zero re-computation or remounting */}
+        {report && (
+          <div
+            hidden={!(publicRoute.kind === 'app' && effectiveStep === 'dashboard')}
+            aria-hidden={!(publicRoute.kind === 'app' && effectiveStep === 'dashboard') || undefined}
+          >
+            <Suspense fallback={<LazyRouteFallback />}>
+              <ReportView
+                report={report}
+                overrides={overrides}
+                onOverrideColumn={handleOverrideColumn}
+                onResetOverrides={handleResetOverrides}
+                isGuestMode={isLiveGuest}
+                onGuestSignIn={handleGuestSignIn}
+                onGuestExportAttempt={handleGuestExportAttempt}
+                historyMeta={activeHistoryMeta}
+                onOpenHistory={handleOpenHistoryFromReport}
+                onAnalyseNewFile={handleAnalyseNewFileFromReport}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {!(publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report) && (
+          <div key={screenKey} className={hasMountedRef.current ? 'animate-route-enter' : undefined}>
               {publicRoute.kind === 'not-found' && (
-                <NotFoundPage
-                  onGoHome={() => handleNavigate('home')}
-                  onTrySample={() => handleNavigate('samples', 'Sample Data')}
-                  onOpenTools={() => navigateToPath('/tools/histogram-maker')}
-                  onOpenGuides={() => navigateToPath('/guides')}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <NotFoundPage
+                    onGoHome={() => handleNavigate('home')}
+                    onTrySample={() => handleNavigate('samples', 'Sample Data')}
+                    onOpenTools={() => navigateToPath('/tools/histogram-maker')}
+                    onOpenGuides={() => navigateToPath('/guides')}
+                  />
+                </Suspense>
               )}
 
               {publicRoute.kind === 'login' && !isLocalMode && (
-                <LoginPage
-                  notice={loginNotice}
-                  theme={theme}
-                  onOpenPrivacy={() => handleNavigate('privacy')}
-                  onComplete={handleLoginComplete}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <LoginPage
+                    notice={loginNotice}
+                    theme={theme}
+                    onOpenPrivacy={() => handleNavigate('privacy')}
+                    onComplete={handleLoginComplete}
+                  />
+                </Suspense>
+              )}
+
+              {publicRoute.kind === 'reset-password' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <ResetPasswordPage onGoToLogin={() => openLoginPage()} />
+                </Suspense>
               )}
 
               {publicRoute.kind === 'tool' && (
@@ -1418,16 +1427,20 @@ export default function App() {
               )}
 
               {publicRoute.kind === 'app' && effectiveStep === 'signin' && (
-                <SignInScreen
-                  heroAnimateDelay={0.04}
-                  historyEntries={historyEntries}
-                  onOpenHistoryEntry={handleOpenHistoryEntry}
-                  onDeleteHistoryEntry={handleDeleteHistoryEntry}
-                  onOpenHistoryPage={() => handleNavigate('history')}
-                  onOpenPrivacy={() => handleNavigate('privacy')}
-                  onSampleSelected={handleSampleSelected}
-                  onOpenLogin={() => openLoginPage()}
-                />
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <SignInScreen
+                    heroAnimateDelay={0.04}
+                    historyEntries={historyEntries}
+                    onOpenHistoryEntry={handleOpenHistoryEntry}
+                    onDeleteHistoryEntry={handleDeleteHistoryEntry}
+                    onOpenHistoryPage={() => handleNavigate('history')}
+                    onOpenPrivacy={() => handleNavigate('privacy')}
+                    onSampleSelected={handleSampleSelected}
+                    onPrefetchDashboard={prefetchDashboardChunks}
+                    onPrefetchLogin={prefetchLoginChunk}
+                    onOpenLogin={() => openLoginPage()}
+                  />
+                </Suspense>
               )}
 
               {publicRoute.kind === 'app' && effectiveStep === 'upload' && (
@@ -1435,6 +1448,7 @@ export default function App() {
                   onFileSelected={handleFileSelected}
                   onPasteData={handlePasteData}
                   onSampleSelected={handleSampleSelected}
+                  onPrefetchDashboard={prefetchDashboardChunks}
                   errorMessage={uploadError}
                   onClearError={() => setUploadError(null)}
                   hasActiveReport={report !== null}
@@ -1446,7 +1460,7 @@ export default function App() {
                   onOpenDashboard={() => {
                     setStep('dashboard');
                     setActiveNav('dashboard');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo({ top: 0, behavior: 'auto' });
                   }}
                 />
               )}
@@ -1456,8 +1470,7 @@ export default function App() {
                   <HistoryPage
                     entries={historyEntries}
                     isLoading={historyLoading}
-                    isSignedIn={Boolean(verifiedUser && verifiedUser.mode === 'live')}
-                    accountKey={verifiedUser?.mode === 'live' ? verifiedUser.email : null}
+                    isSignedIn={Boolean(user && user.mode === 'live')}
                     onOpenEntry={handleOpenHistoryEntry}
                     onDeleteEntry={handleDeleteHistoryEntry}
                     onClearAll={handleClearAllHistory}
@@ -1492,72 +1505,6 @@ export default function App() {
                 </Suspense>
               )}
 
-              {publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report && (
-                <Suspense fallback={<LazyRouteFallback />}>
-                  <ReportView
-                    report={report}
-                    overrides={overrides}
-                    onOverrideColumn={handleOverrideColumn}
-                    onResetOverrides={handleResetOverrides}
-                    isGuestMode={isLiveGuest}
-                    onGuestSignIn={() =>
-                      openLoginPage({
-                        returnTarget: {
-                          kind: 'app-step',
-                          step: 'dashboard',
-                          activeNav: 'dashboard',
-                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
-                          sampleId: activeSampleIdRef.current ?? undefined,
-                        },
-                      })
-                    }
-                    onGuestGateSignIn={() =>
-                      openLoginPage({
-                        returnTarget: {
-                          kind: 'app-step',
-                          step: 'dashboard',
-                          activeNav: 'dashboard',
-                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
-                          sampleId: activeSampleIdRef.current ?? undefined,
-                        },
-                      })
-                    }
-                    onGuestExportAttempt={() =>
-                      openLoginPage({
-                        featureName: 'downloads and exports',
-                        returnTarget: {
-                          kind: 'app-step',
-                          step: 'dashboard',
-                          activeNav: 'dashboard',
-                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
-                          sampleId: activeSampleIdRef.current ?? undefined,
-                        },
-                      })
-                    }
-                    historyMeta={activeHistoryMeta}
-                    onOpenHistory={() => handleNavigate('history')}
-                    onAnalyseNewFile={() => {
-                      if (isLiveGuest) {
-                        openLoginPage({
-                          featureName: 'Upload',
-                          returnTarget: {
-                            kind: 'app-step',
-                            step: 'upload',
-                            activeNav: 'analyse',
-                            scrollId: 'section-upload',
-                          },
-                        });
-                        return;
-                      }
-                      setUploadError(null);
-                      setStep('upload');
-                      setActiveNav('analyse');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                  />
-                </Suspense>
-              )}
-
               {publicRoute.kind === 'app' && effectiveStep === 'dashboard' && !report && (
                 <main>
                   <section className="band-primary pt-24 sm:pt-40 pb-16 sm:pb-36">
@@ -1588,6 +1535,8 @@ export default function App() {
                               key={sample.id}
                               type="button"
                               onClick={() => handleSampleSelected(sample)}
+                              onPointerEnter={prefetchDashboardChunks}
+                              onTouchStart={prefetchDashboardChunks}
                               className="w-full sm:w-auto h-12 px-6 rounded-full btn-invert-subtle text-sm sm:text-xs tracking-[0.03em] inline-flex items-center justify-center cursor-pointer"
                             >
                               Try {sample.title}
@@ -1599,7 +1548,8 @@ export default function App() {
                   </section>
                 </main>
               )}
-        </div>
+          </div>
+        )}
       </div>
 
       <Footer onNavigate={handleNavigate} onNavigatePath={navigateToPath} />

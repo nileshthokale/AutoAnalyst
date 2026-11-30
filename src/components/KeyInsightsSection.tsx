@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { AnalysisReport } from '../engine/types';
 import { AccordionPanel, PlusToggleIcon, ScrollReveal } from './MotionPrimitives';
 
@@ -11,7 +11,7 @@ interface KeyInsightsSectionProps {
   subtitle?: string;
 }
 
-export function KeyInsightsSection({
+export const KeyInsightsSection = memo(function KeyInsightsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '02',
@@ -101,4 +101,4 @@ export function KeyInsightsSection({
       </div>
     </section>
   );
-}
+});
