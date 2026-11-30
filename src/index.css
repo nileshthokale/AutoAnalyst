@@ -51,7 +51,7 @@
   --atmos-line: rgba(247, 243, 234, 0.14);
 
   /* Floating pill tokens (readable over aurora, dark, AND light) */
-  --pill-bg: rgba(252, 252, 254, 0.78);
+  --pill-bg: rgb(252, 252, 254);
   --pill-fg: #111114;
   --pill-muted: #52525B;
   --pill-border: rgba(17, 17, 20, 0.11);
@@ -97,7 +97,7 @@
   --atmos-line: rgba(247, 243, 234, 0.14);
 
   /* Floating pill tokens on dark */
-  --pill-bg: rgba(20, 20, 26, 0.78);
+  --pill-bg: rgb(20, 20, 26);
   --pill-fg: #F5F2EA;
   --pill-muted: #B0AEB8;
   --pill-border: rgba(245, 242, 234, 0.14);

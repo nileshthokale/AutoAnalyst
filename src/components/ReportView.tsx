@@ -474,7 +474,7 @@ export const ReportView = memo(function ReportView({
           </div>
 
           {/* Always-visible Dashboard Style Switcher + Customise Gear Button */}
-          <HeroBlock delay={0.2} y={12} className="mt-7 sm:mt-8">
+          <HeroBlock delay={0.2} y={12} className="relative z-[70] mt-7 sm:mt-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <DashboardToolbar
                 prefs={prefs}
