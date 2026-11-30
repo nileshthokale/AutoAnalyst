@@ -312,13 +312,7 @@ export const DownloadsSection = memo(function DownloadsSection({
               <button
                 type="button"
                 data-testid="downloads-share-link-btn"
-                onClick={() => {
-                  if (onRequireSignIn) {
-                    onRequireSignIn();
-                    return;
-                  }
-                  onShareLink();
-                }}
+                onClick={onShareLink}
                 className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
               >
                 <span>Share link</span>

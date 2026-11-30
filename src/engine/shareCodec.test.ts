@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { analyzeDatasetAsync } from './analyzer';
+import { shouldRequireSignInForShare } from './dashboardPrefs';
 import { buildSampleById } from './samples';
 import { getSeoMetaForRoute, parsePublicRoute } from './routes';
 import {
@@ -138,4 +139,15 @@ test('/share route parses cleanly and sets noindex, nofollow robots directive', 
   assert.deepEqual(route, { kind: 'share' });
   const meta = getSeoMetaForRoute(route);
   assert.equal(meta.robots, 'noindex, nofollow');
+});
+
+test('Guest share-gate allows Sample reports without sign-in while gating non-sample reports', () => {
+  assert.equal(shouldRequireSignInForShare(true, 'Sample'), false);
+  assert.equal(shouldRequireSignInForShare(true, 'CSV'), true);
+  assert.equal(shouldRequireSignInForShare(true, 'Excel'), true);
+  assert.equal(shouldRequireSignInForShare(true, 'JSON'), true);
+  assert.equal(shouldRequireSignInForShare(true, 'XML'), true);
+
+  assert.equal(shouldRequireSignInForShare(false, 'Sample'), false);
+  assert.equal(shouldRequireSignInForShare(false, 'CSV'), false);
 });

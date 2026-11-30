@@ -250,3 +250,14 @@ export function buildChartTakeaway(chart: ChartSpec): string {
 export function getSeriousAnomalyAlerts(report: AnalysisReport) {
   return report.anomalyAlerts.filter((a) => a.count > 0);
 }
+
+/**
+ * Guests on live mode may create share links for built-in Sample reports without signing in;
+ * non-sample reports remain sign-in gated for guests.
+ */
+export function shouldRequireSignInForShare(
+  isGuestMode: boolean,
+  fileFormat: AnalysisReport['fileFormat']
+): boolean {
+  return Boolean(isGuestMode && fileFormat !== 'Sample');
+}

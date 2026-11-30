@@ -1393,13 +1393,7 @@ export const PresentDashboardView = memo(function PresentDashboardView({
               <button
                 type="button"
                 data-testid="present-share-link-btn"
-                onClick={() => {
-                  if (onRequireSignIn) {
-                    onRequireSignIn();
-                    return;
-                  }
-                  onShareLink();
-                }}
+                onClick={onShareLink}
                 className="hidden sm:inline-flex items-center h-11 px-4 rounded-full bg-[#1A1A22] border border-[#F7F3EA]/16 text-xs text-[#F7F3EA] hover:bg-[#24242E] whitespace-nowrap cursor-pointer"
               >
                 Share link

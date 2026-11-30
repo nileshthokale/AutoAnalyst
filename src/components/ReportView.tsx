@@ -5,6 +5,7 @@ import {
   loadDashboardPreferences,
   saveDashboardPreferences,
   selectExecutiveCharts,
+  shouldRequireSignInForShare,
 } from '../engine/dashboardPrefs';
 import type {
   DashboardPreferences,
@@ -249,7 +250,7 @@ export const ReportView = memo(function ReportView({
     : undefined;
 
   const handleShareLinkClick = useCallback(async () => {
-    if (isGuestMode && onGuestExportAttempt) {
+    if (shouldRequireSignInForShare(isGuestMode, report.fileFormat) && onGuestExportAttempt) {
       onGuestExportAttempt();
       return;
     }
@@ -333,9 +334,13 @@ export const ReportView = memo(function ReportView({
   );
 
   const handleFallbackHtmlDownload = useCallback(async () => {
+    if (isGuestMode && onGuestExportAttempt) {
+      onGuestExportAttempt();
+      return;
+    }
     const { downloadHtmlReport } = await import('../engine/htmlExporter');
     downloadHtmlReport(report, prefs);
-  }, [report, prefs]);
+  }, [isGuestMode, onGuestExportAttempt, report, prefs]);
 
   const freeExecutiveCharts = executiveCharts.slice(0, 2);
   const freeExecutiveChartIds = new Set(freeExecutiveCharts.map((c) => c.id));
