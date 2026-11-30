@@ -22,6 +22,7 @@ interface StyleViewCommonProps {
   onOverrideColumn: (colName: string, newType: ColumnType | 'SKIP') => void;
   onResetOverrides: () => void;
   onRequireSignIn?: () => void;
+  onShareLink?: () => void;
   guestScrollGate?: boolean;
   onGuestGateSignIn?: (method: 'google' | 'email') => void;
   readOnly?: boolean;
@@ -37,6 +38,7 @@ export const VisualDashboardView = memo(function VisualDashboardView({
   report,
   prefs,
   onRequireSignIn,
+  onShareLink,
   guestScrollGate = false,
   onGuestGateSignIn,
   exportsDisabledReason,
@@ -297,6 +299,7 @@ export const VisualDashboardView = memo(function VisualDashboardView({
         sectionNumber="03"
         dashboardPrefs={prefs}
         onRequireSignIn={onRequireSignIn}
+        onShareLink={onShareLink}
         exportsDisabledReason={exportsDisabledReason}
       />
       </GateWrap>
@@ -314,6 +317,7 @@ export const CompactDashboardView = memo(function CompactDashboardView({
   onOverrideColumn,
   onResetOverrides,
   onRequireSignIn,
+  onShareLink,
   guestScrollGate = false,
   onGuestGateSignIn,
   readOnly = false,
@@ -916,6 +920,7 @@ export const CompactDashboardView = memo(function CompactDashboardView({
         sectionNumber="04"
         dashboardPrefs={prefs}
         onRequireSignIn={onRequireSignIn}
+        onShareLink={onShareLink}
         exportsDisabledReason={exportsDisabledReason}
       />
       </GateWrap>
@@ -942,6 +947,7 @@ interface PresentDashboardViewProps {
   onResetSections: () => void;
   onExitPresent: () => void;
   onRequireSignIn?: () => void;
+  onShareLink?: () => void;
   guestScrollGate?: boolean;
   onGuestGateSignIn?: (method: 'google' | 'email') => void;
   exportsDisabledReason?: string;
@@ -956,6 +962,7 @@ export const PresentDashboardView = memo(function PresentDashboardView({
   onResetSections,
   onExitPresent,
   onRequireSignIn,
+  onShareLink,
   guestScrollGate = false,
   onGuestGateSignIn,
   exportsDisabledReason,
@@ -1382,6 +1389,22 @@ export const PresentDashboardView = memo(function PresentDashboardView({
             >
               Export HTML
             </button>
+            {onShareLink && (
+              <button
+                type="button"
+                data-testid="present-share-link-btn"
+                onClick={() => {
+                  if (onRequireSignIn) {
+                    onRequireSignIn();
+                    return;
+                  }
+                  onShareLink();
+                }}
+                className="hidden sm:inline-flex items-center h-11 px-4 rounded-full bg-[#1A1A22] border border-[#F7F3EA]/16 text-xs text-[#F7F3EA] hover:bg-[#24242E] whitespace-nowrap cursor-pointer"
+              >
+                Share link
+              </button>
+            )}
             <button
               type="button"
               onClick={onExitPresent}

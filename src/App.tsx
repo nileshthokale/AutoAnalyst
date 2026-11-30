@@ -67,6 +67,9 @@ const LoginPage = lazy(() =>
 const NotFoundPage = lazy(() =>
   import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
+const SharedReportPage = lazy(() =>
+  import('./components/SharedReportPage').then((m) => ({ default: m.SharedReportPage }))
+);
 const SignInScreen = lazy(() =>
   import('./components/SignInScreen').then((m) => ({ default: m.SignInScreen }))
 );
@@ -502,7 +505,7 @@ export default function App() {
         setActiveNav('tools');
       } else if (next.kind === 'guides-index' || next.kind === 'guide') {
         setActiveNav('guides');
-      } else if (next.kind !== 'login' && next.kind !== 'not-found') {
+      } else if (next.kind !== 'login' && next.kind !== 'not-found' && next.kind !== 'share') {
         setActiveNav('home');
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -534,7 +537,8 @@ export default function App() {
         setActiveNav('guides');
       } else if (
         nextRoute.kind !== 'login' &&
-        nextRoute.kind !== 'not-found'
+        nextRoute.kind !== 'not-found' &&
+        nextRoute.kind !== 'share'
       ) {
         setActiveNav('home');
       }
@@ -1263,9 +1267,11 @@ export default function App() {
   const screenKey =
     publicRoute.kind === 'not-found'
       ? `not-found-${publicRoute.pathname}`
-      : publicRoute.kind === 'login'
-        ? 'login'
-        : publicRoute.kind === 'tool'
+      : publicRoute.kind === 'share'
+        ? 'share'
+        : publicRoute.kind === 'login'
+          ? 'login'
+          : publicRoute.kind === 'tool'
             ? `tool-${publicRoute.toolId}`
             : publicRoute.kind === 'guides-index'
               ? 'guides-index'
@@ -1307,7 +1313,8 @@ export default function App() {
         onToggleTheme={toggleTheme}
         activeNav={
           publicRoute.kind === 'not-found' ||
-          publicRoute.kind === 'login'
+          publicRoute.kind === 'login' ||
+          publicRoute.kind === 'share'
             ? null
             : activeNav
         }
@@ -1380,6 +1387,12 @@ export default function App() {
                     onOpenTools={() => navigateToPath('/tools/histogram-maker')}
                     onOpenGuides={() => navigateToPath('/guides')}
                   />
+                </Suspense>
+              )}
+
+              {publicRoute.kind === 'share' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <SharedReportPage onAnalyseOwnFile={() => handleNavigate('home')} />
                 </Suspense>
               )}
 

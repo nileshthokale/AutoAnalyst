@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SECTION_VISIBILITY,
   getSeriousAnomalyAlerts,
@@ -24,6 +24,8 @@ import { InteractiveChartsSection } from './InteractiveChartsSection';
 import { KeyInsightsSection } from './KeyInsightsSection';
 import { ManagerQuestionsSection } from './ManagerQuestionsSection';
 import { HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
+import { ShareReportModal } from './ShareReportModal';
+import type { ShareModalState } from './ShareReportModal';
 import { SignalsSection } from './SignalsSection';
 
 const ColumnExplorerSection = lazy(() =>
@@ -96,6 +98,17 @@ export const ReportView = memo(function ReportView({
   const lastNonPresentStyleRef = useRef<DashboardStyle>(
     prefs.style === 'present' ? 'executive' : prefs.style
   );
+  const [shareModalState, setShareModalState] = useState<ShareModalState>({ status: 'closed' });
+  const [shareCopiedToast, setShareCopiedToast] = useState<string | null>(null);
+  const shareToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareToastTimerRef.current !== null) {
+        window.clearTimeout(shareToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const updatePrefs = useCallback(
     (updater: (prev: DashboardPreferences) => DashboardPreferences) => {
@@ -235,6 +248,95 @@ export const ReportView = memo(function ReportView({
     ? 'Re-upload the file to export again'
     : undefined;
 
+  const handleShareLinkClick = useCallback(async () => {
+    if (isGuestMode && onGuestExportAttempt) {
+      onGuestExportAttempt();
+      return;
+    }
+    setShareModalState({ status: 'preparing' });
+    const { encodeSharedReport } = await import('../engine/shareCodec');
+    const encoded = await encodeSharedReport(report);
+    if (encoded.ok) {
+      setShareModalState({
+        status: 'ready',
+        url: encoded.url,
+        length: encoded.length,
+        fileName: report.fileName,
+      });
+    } else {
+      setShareModalState({
+        status: 'too-large',
+        message: encoded.message,
+        length: encoded.length,
+      });
+    }
+  }, [isGuestMode, onGuestExportAttempt, report]);
+
+  const handleConfirmCopyShareLink = useCallback(
+    async (url: string) => {
+      let copied = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+
+      if (!copied && typeof document !== 'undefined') {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
+        const isMobile =
+          window.matchMedia('(max-width: 820px)').matches ||
+          window.matchMedia('(pointer: coarse)').matches;
+        if (isMobile && typeof navigator.share === 'function') {
+          try {
+            await navigator.share({
+              title: `${report.fileName} — AutoAnalyst Report`,
+              url,
+            });
+          } catch {
+            // Native share sheet dismissed or unavailable — clipboard copy still applies
+          }
+        }
+      }
+
+      setShareModalState({ status: 'closed' });
+      setShareCopiedToast(
+        copied
+          ? 'Read-only link copied to your clipboard.'
+          : 'Share link ready — copy from your share sheet or browser.'
+      );
+      if (shareToastTimerRef.current !== null) {
+        window.clearTimeout(shareToastTimerRef.current);
+      }
+      shareToastTimerRef.current = window.setTimeout(() => {
+        setShareCopiedToast(null);
+      }, 4500);
+    },
+    [report.fileName]
+  );
+
+  const handleFallbackHtmlDownload = useCallback(async () => {
+    const { downloadHtmlReport } = await import('../engine/htmlExporter');
+    downloadHtmlReport(report, prefs);
+  }, [report, prefs]);
+
   const freeExecutiveCharts = executiveCharts.slice(0, 2);
   const freeExecutiveChartIds = new Set(freeExecutiveCharts.map((c) => c.id));
   const remainingExecutiveCharts = report.charts.filter((c) => !freeExecutiveChartIds.has(c.id));
@@ -254,12 +356,19 @@ export const ReportView = memo(function ReportView({
             onResetSections={handleResetSections}
             onExitPresent={handleExitPresent}
             onRequireSignIn={guestGate}
+            onShareLink={handleShareLinkClick}
             guestScrollGate={isSampleGuestGateActive}
             onGuestGateSignIn={handleGateSignIn}
             exportsDisabledReason={exportsDisabledReason}
             isActive={isActive}
           />
         </Suspense>
+        <ShareReportModal
+          state={shareModalState}
+          onClose={() => setShareModalState({ status: 'closed' })}
+          onConfirmCopy={handleConfirmCopyShareLink}
+          onDownloadHtml={exportsDisabledReason ? undefined : handleFallbackHtmlDownload}
+        />
       </main>
     );
   }
@@ -341,6 +450,14 @@ export const ReportView = memo(function ReportView({
               >
                 Open in Power BI / Export ↓
               </a>
+              <button
+                type="button"
+                data-testid="share-link-btn"
+                onClick={handleShareLinkClick}
+                className="w-full sm:w-auto h-12 px-6 rounded-full btn-invert-subtle text-sm sm:text-xs font-medium tracking-[0.03em] inline-flex items-center justify-center whitespace-nowrap cursor-pointer"
+              >
+                Share link
+              </button>
               <button
                 type="button"
                 onClick={isGuestMode && onGuestExportAttempt ? onGuestExportAttempt : onAnalyseNewFile}
@@ -601,6 +718,7 @@ export const ReportView = memo(function ReportView({
                       sectionNumber="06"
                       dashboardPrefs={prefs}
                       onRequireSignIn={guestGate}
+                      onShareLink={handleShareLinkClick}
                       exportsDisabledReason={exportsDisabledReason}
                     />
                   </GatedContentBlur>
@@ -659,6 +777,7 @@ export const ReportView = memo(function ReportView({
                 sectionNumber="05"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
+                onShareLink={handleShareLinkClick}
                 exportsDisabledReason={exportsDisabledReason}
               />
                 </>
@@ -952,6 +1071,7 @@ export const ReportView = memo(function ReportView({
                       sectionNumber="08"
                       dashboardPrefs={prefs}
                       onRequireSignIn={guestGate}
+                      onShareLink={handleShareLinkClick}
                       exportsDisabledReason={exportsDisabledReason}
                     />
                   </GatedContentBlur>
@@ -1013,6 +1133,7 @@ export const ReportView = memo(function ReportView({
                 sectionNumber="07"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
+                onShareLink={handleShareLinkClick}
                 exportsDisabledReason={exportsDisabledReason}
               />
                 </>
@@ -1030,6 +1151,7 @@ export const ReportView = memo(function ReportView({
                 onOverrideColumn={onOverrideColumn}
                 onResetOverrides={onResetOverrides}
                 onRequireSignIn={guestGate}
+                onShareLink={handleShareLinkClick}
                 guestScrollGate={isSampleGuestGateActive}
                 onGuestGateSignIn={handleGateSignIn}
                 readOnly={isHistoryReadOnly}
@@ -1048,6 +1170,7 @@ export const ReportView = memo(function ReportView({
                 onOverrideColumn={onOverrideColumn}
                 onResetOverrides={onResetOverrides}
                 onRequireSignIn={guestGate}
+                onShareLink={handleShareLinkClick}
                 guestScrollGate={isSampleGuestGateActive}
                 onGuestGateSignIn={handleGateSignIn}
                 readOnly={isHistoryReadOnly}
@@ -1056,6 +1179,35 @@ export const ReportView = memo(function ReportView({
             </Suspense>
           )}
       </div>
+
+      <ShareReportModal
+        state={shareModalState}
+        onClose={() => setShareModalState({ status: 'closed' })}
+        onConfirmCopy={handleConfirmCopyShareLink}
+        onDownloadHtml={exportsDisabledReason ? undefined : handleFallbackHtmlDownload}
+      />
+
+      {shareCopiedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="share-copied-toast"
+          className="no-print fixed bottom-4 inset-x-4 sm:inset-x-auto sm:bottom-6 sm:right-6 z-50 sm:max-w-sm rounded-[18px] atmospheric-panel p-5 sm:p-6 flex items-start justify-between gap-4 sm:gap-5 shadow-2xl animate-toast-in"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="meta-key text-[#9E9990]">Link Copied</p>
+            <p className="text-base text-[#F7F3EA] mt-1">{shareCopiedToast}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShareCopiedToast(null)}
+            aria-label="Dismiss notification"
+            className="min-h-[44px] xl:min-h-0 text-xs px-3.5 xl:px-2.5 py-2 xl:py-1 rounded-full bg-white/10 text-[#F7F3EA] hover:bg-white/20 transition-colors shrink-0 cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      )}
     </main>
   );
 });

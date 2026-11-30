@@ -11,6 +11,7 @@ interface DownloadsSectionProps {
   sectionNumber?: string;
   dashboardPrefs?: DashboardPreferences;
   onRequireSignIn?: () => void;
+  onShareLink?: () => void;
   exportsDisabledReason?: string;
 }
 
@@ -22,6 +23,7 @@ export const DownloadsSection = memo(function DownloadsSection({
   sectionNumber = '07',
   dashboardPrefs,
   onRequireSignIn,
+  onShareLink,
   exportsDisabledReason,
 }: DownloadsSectionProps) {
   const isDisabled = Boolean(exportsDisabledReason);
@@ -233,8 +235,12 @@ export const DownloadsSection = memo(function DownloadsSection({
           </div>
         </ScrollReveal>
 
-        {/* Existing Download Centre Buttons (CSV, HTML, PDF, ZIP) */}
-        <div className="mt-5 sm:mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* Existing Download Centre Buttons (CSV, HTML, PDF, ZIP, Share Link) */}
+        <div
+          className={`mt-5 sm:mt-6 grid grid-cols-1 sm:grid-cols-2 ${
+            onShareLink ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+          } gap-3 sm:gap-4`}
+        >
           <ScrollReveal delay={0.04}>
             <button
               type="button"
@@ -300,6 +306,28 @@ export const DownloadsSection = memo(function DownloadsSection({
               </span>
             </button>
           </ScrollReveal>
+
+          {onShareLink && (
+            <ScrollReveal delay={0.23}>
+              <button
+                type="button"
+                data-testid="downloads-share-link-btn"
+                onClick={() => {
+                  if (onRequireSignIn) {
+                    onRequireSignIn();
+                    return;
+                  }
+                  onShareLink();
+                }}
+                className="w-full h-16 px-6 lg:px-4 xl:px-6 rounded-[14px] btn-invert-subtle text-base lg:text-sm xl:text-base flex items-center justify-between whitespace-nowrap cursor-pointer"
+              >
+                <span>Share link</span>
+                <span aria-hidden="true" className="text-xs opacity-70">
+                  ↗
+                </span>
+              </button>
+            </ScrollReveal>
+          )}
         </div>
       </div>
 
