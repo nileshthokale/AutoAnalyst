@@ -1,7 +1,8 @@
 export type MiniToolId =
   | 'histogram-maker'
   | 'box-plot-maker'
-  | 'descriptive-statistics-calculator';
+  | 'descriptive-statistics-calculator'
+  | 'statistical-test-calculator';
 
 export type GuideSlug =
   | 'how-to-analyze-csv-file-online'
@@ -84,6 +85,13 @@ export const MINI_TOOL_META: Record<MiniToolId, PageSeoMeta> = {
     canonicalPath: '/tools/descriptive-statistics-calculator',
     ogType: 'website',
   },
+  'statistical-test-calculator': {
+    title: 'Statistical Test Calculator — t-Test, Chi-Square & Correlation Online',
+    description:
+      'Free online statistical test calculator. Run one-sample t-test, Welch two-sample t-test, paired t-test, Chi-square test, and Pearson correlation in your browser with plain-English p-value verdicts.',
+    canonicalPath: '/tools/statistical-test-calculator',
+    ogType: 'website',
+  },
 };
 
 export const GUIDES_INDEX_META: PageSeoMeta = {
@@ -143,6 +151,9 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
   }
   if (norm === '/tools/descriptive-statistics-calculator') {
     return { kind: 'tool', toolId: 'descriptive-statistics-calculator' };
+  }
+  if (norm === '/tools/statistical-test-calculator') {
+    return { kind: 'tool', toolId: 'statistical-test-calculator' };
   }
   if (norm === '/guides') {
     return { kind: 'guides-index' };

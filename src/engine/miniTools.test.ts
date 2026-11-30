@@ -8,6 +8,20 @@ import {
   parseMiniToolInput,
 } from './miniTools';
 import { getSeoMetaForRoute, parsePublicRoute } from './routes';
+import {
+  STAT_TEST_EXAMPLES,
+  chiSquareUpperPValue,
+  formatStatTestAsText,
+  parseChiSquareGrid,
+  parseScalarNumber,
+  parseStatNumberList,
+  runChiSquareIndependenceTest,
+  runOneSampleTTest,
+  runPairedTTest,
+  runPearsonCorrelationTest,
+  runWelchTwoSampleTTest,
+  studentTTwoTailedPValue,
+} from './statTests';
 import { FriendlyFileError } from './uploadLimits';
 
 test('Descriptive statistics calculator matches exact math for 2, 4, 6, 8, 10', () => {
@@ -95,7 +109,7 @@ test('Box plot maker computes Tukey 1.5xIQR whiskers and lists exact outliers', 
   assert.equal(bp.chart.boxPlot?.outlierCount, 2);
 });
 
-test('Public SEO route parser and per-page metadata match all 7 new URLs exactly', () => {
+test('Public SEO route parser and per-page metadata match all 8 public SEO URLs exactly', () => {
   const expected: [string, string, string][] = [
     [
       '/tools/histogram-maker',
@@ -111,6 +125,11 @@ test('Public SEO route parser and per-page metadata match all 7 new URLs exactly
       '/tools/descriptive-statistics-calculator',
       'Descriptive Statistics Calculator — Mean, Median, SD Online',
       'Free descriptive statistics calculator. Paste or upload data to get mean, median, mode, standard deviation, variance and quartiles instantly. No sign-up, works in your browser.',
+    ],
+    [
+      '/tools/statistical-test-calculator',
+      'Statistical Test Calculator — t-Test, Chi-Square & Correlation Online',
+      'Free online statistical test calculator. Run one-sample t-test, Welch two-sample t-test',
     ],
     ['/guides', 'Data Analysis Guides — AutoAnalyst', 'Plain-language guides'],
     [
@@ -162,4 +181,142 @@ test('Public SEO route parser and per-page metadata match all 7 new URLs exactly
 
   assert.equal(parsePublicRoute('/tools/unknown-tool').kind, 'not-found');
   assert.equal(parsePublicRoute('/guides/does-not-exist').kind, 'not-found');
+});
+
+test('Special distribution p-values match standard Student-t and Chi-square reference tables', () => {
+  // Known Student t two-tailed critical values at α = 0.05 and α = 0.01
+  assert.ok(Math.abs(studentTTwoTailedPValue(2.22813885, 10) - 0.05) < 1e-6);
+  assert.ok(Math.abs(studentTTwoTailedPValue(3.24983554, 9) - 0.01) < 1e-6);
+  assert.ok(Math.abs(studentTTwoTailedPValue(2.0002978, 60) - 0.05) < 1e-6);
+
+  // Known Chi-square critical values at α = 0.05
+  assert.ok(Math.abs(chiSquareUpperPValue(3.84145882, 1) - 0.05) < 1e-6);
+  assert.ok(Math.abs(chiSquareUpperPValue(5.99146455, 2) - 0.05) < 1e-6);
+  assert.ok(Math.abs(chiSquareUpperPValue(9.48772904, 4) - 0.05) < 1e-6);
+});
+
+test('One-sample t-test matches reference math and worked example', () => {
+  // Worked example: delivery times vs 30
+  const vals = parseStatNumberList(STAT_TEST_EXAMPLES.oneSampleList);
+  const mu0 = parseScalarNumber(STAT_TEST_EXAMPLES.oneSampleComparison);
+  const worked = runOneSampleTTest(vals, mu0);
+  assert.equal(worked.df, 9);
+  assert.ok(Math.abs(worked.statistic - 3.85714286) < 1e-5);
+  assert.ok(Math.abs(worked.pValue - 0.0038639) < 1e-5);
+  assert.equal(worked.formattedPValue, 'p = 0.0039');
+  assert.equal(worked.significant, true);
+
+  // Exact analytical reference: [10, 12, 9, 11, 13] vs 10 -> t = sqrt(2), df = 4, p = 0.23019964
+  const ns = runOneSampleTTest([10, 12, 9, 11, 13], 10);
+  assert.equal(ns.df, 4);
+  assert.ok(Math.abs(ns.statistic - Math.SQRT2) < 1e-6);
+  assert.ok(Math.abs(ns.pValue - 0.23019964) < 1e-5);
+  assert.equal(ns.significant, false);
+});
+
+test('Welch two-sample t-test matches reference math and worked example', () => {
+  const gA = parseStatNumberList(STAT_TEST_EXAMPLES.welchGroupA);
+  const gB = parseStatNumberList(STAT_TEST_EXAMPLES.welchGroupB);
+  const worked = runWelchTwoSampleTTest(gA, gB);
+  assert.ok(Math.abs(worked.statistic - -4.975196) < 1e-5);
+  assert.ok(Math.abs((worked.df ?? 0) - 14.467467) < 1e-5);
+  assert.ok(Math.abs(worked.pValue - 0.00018483) < 1e-5);
+  assert.equal(worked.formattedPValue, 'p = 0.0002');
+  assert.equal(worked.significant, true);
+
+  // Reference: [12, 14, 15, 13, 16] vs [13, 15, 14, 17, 15, 16]
+  const ref = runWelchTwoSampleTTest([12, 14, 15, 13, 16], [13, 15, 14, 17, 15, 16]);
+  assert.ok(Math.abs(ref.statistic - -1.095445) < 1e-5);
+  assert.ok(Math.abs((ref.df ?? 0) - 8.196721) < 1e-5);
+  assert.ok(Math.abs(ref.pValue - 0.30446225) < 1e-5);
+  assert.equal(ref.significant, false);
+});
+
+test('Paired t-test matches reference math and worked example', () => {
+  const before = parseStatNumberList(STAT_TEST_EXAMPLES.pairedBefore);
+  const after = parseStatNumberList(STAT_TEST_EXAMPLES.pairedAfter);
+  const worked = runPairedTTest(before, after);
+  assert.equal(worked.df, 7);
+  assert.ok(Math.abs(worked.statistic - 6.517341) < 1e-5);
+  assert.ok(Math.abs(worked.pValue - 0.00032873) < 1e-5);
+  assert.equal(worked.formattedPValue, 'p = 0.0003');
+  assert.equal(worked.significant, true);
+
+  // Reference: [80, 82, 78, 85, 79, 81] -> [83, 84, 79, 88, 78, 85]
+  const ref = runPairedTTest([80, 82, 78, 85, 79, 81], [83, 84, 79, 88, 78, 85]);
+  assert.equal(ref.df, 5);
+  assert.ok(Math.abs(ref.statistic - 2.738613) < 1e-5);
+  assert.ok(Math.abs(ref.pValue - 0.0408594) < 1e-5);
+  assert.equal(ref.significant, true);
+});
+
+test('Chi-square test of independence handles comma, space, and tab grids and matches reference math', () => {
+  const workedGrid = parseChiSquareGrid(STAT_TEST_EXAMPLES.chiSquareGrid);
+  const worked = runChiSquareIndependenceTest(workedGrid);
+  assert.equal(worked.df, 2);
+  assert.ok(Math.abs(worked.statistic - 6.595268) < 1e-5);
+  assert.ok(Math.abs(worked.pValue - 0.03697054) < 1e-5);
+  assert.equal(worked.formattedPValue, 'p = 0.0370');
+  assert.equal(worked.significant, true);
+
+  // Exact analytical 2x2 grid [[10, 20], [20, 10]] (tab-separated & space-separated)
+  const tabGrid = parseChiSquareGrid('10\t20\n20\t10');
+  const spaceGrid = parseChiSquareGrid('10 20\n20 10');
+  assert.deepEqual(tabGrid, spaceGrid);
+  const ref = runChiSquareIndependenceTest(spaceGrid);
+  assert.equal(ref.df, 1);
+  assert.ok(Math.abs(ref.statistic - 6.666667) < 1e-5);
+  assert.ok(Math.abs(ref.pValue - 0.00982327) < 1e-5);
+  assert.equal(ref.significant, true);
+});
+
+test('Pearson correlation test matches reference math and worked example', () => {
+  const x = parseStatNumberList(STAT_TEST_EXAMPLES.pearsonX);
+  const y = parseStatNumberList(STAT_TEST_EXAMPLES.pearsonY);
+  const worked = runPearsonCorrelationTest(x, y);
+  assert.equal(worked.df, 8);
+  assert.ok(Math.abs(worked.statistic - 0.943885) < 1e-5);
+  assert.ok(Math.abs((worked.tStatistic ?? 0) - 8.083334) < 1e-4);
+  assert.ok(Math.abs(worked.pValue - 0.00004053) < 1e-5);
+  assert.equal(worked.formattedPValue, 'p < 0.0001');
+  assert.equal(worked.significant, true);
+
+  // Analytical non-significant negative correlation: r = -0.6, t = -1.5, df = 4, p = 0.208
+  const ns = runPearsonCorrelationTest([1, 2, 3, 4, 5, 6], [10, 8, 11, 7, 9, 6]);
+  assert.equal(ns.df, 4);
+  assert.ok(Math.abs(ns.statistic - -0.6) < 1e-6);
+  assert.ok(Math.abs((ns.tStatistic ?? 0) - -1.5) < 1e-6);
+  assert.ok(Math.abs(ns.pValue - 0.208) < 1e-5);
+  assert.equal(ns.significant, false);
+
+  const summary = formatStatTestAsText(ns);
+  assert.ok(summary.includes('p = 0.2080'));
+  assert.ok(summary.includes('Correlation (r):'));
+});
+
+test('Statistical test engine rejects invalid inputs with FriendlyFileError instead of crashing', () => {
+  // Too few values
+  assert.throws(() => runOneSampleTTest([5], 3), FriendlyFileError);
+  assert.throws(() => runWelchTwoSampleTTest([5], [1, 2]), FriendlyFileError);
+  assert.throws(() => runWelchTwoSampleTTest([1, 2], [5]), FriendlyFileError);
+  assert.throws(() => runPairedTTest([5], [6]), FriendlyFileError);
+  assert.throws(() => runPearsonCorrelationTest([1, 2], [3, 4]), FriendlyFileError);
+
+  // Unequal paired / correlation lengths
+  assert.throws(() => runPairedTTest([1, 2, 3], [4, 5]), FriendlyFileError);
+  assert.throws(() => runPearsonCorrelationTest([1, 2, 3, 4], [5, 6, 7]), FriendlyFileError);
+
+  // Zero variance
+  assert.throws(() => runOneSampleTTest([5, 5, 5, 5], 3), FriendlyFileError);
+  assert.throws(() => runWelchTwoSampleTTest([4, 4, 4], [6, 6, 6]), FriendlyFileError);
+  assert.throws(() => runPairedTTest([10, 12, 14], [12, 14, 16]), FriendlyFileError);
+  assert.throws(() => runPearsonCorrelationTest([1, 2, 3], [5, 5, 5]), FriendlyFileError);
+
+  // Negative, non-numeric, uneven, or < 2x2 Chi-square grids
+  assert.throws(() => parseChiSquareGrid('10, -2\n5, 8'), FriendlyFileError);
+  assert.throws(() => parseChiSquareGrid('10, abc\n5, 8'), FriendlyFileError);
+  assert.throws(() => parseChiSquareGrid('10, 20'), FriendlyFileError);
+  assert.throws(() => parseChiSquareGrid('10\n20'), FriendlyFileError);
+  assert.throws(() => parseChiSquareGrid('10, 20, 30\n5, 8'), FriendlyFileError);
+  assert.throws(() => runChiSquareIndependenceTest([[0, 0], [5, 8]]), FriendlyFileError);
 });

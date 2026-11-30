@@ -31,6 +31,13 @@ const FREE_TOOLS_LIST = [
     title: 'Descriptive Statistics Calculator',
     summary: 'Compute mean, median, mode, variance, SD, quartiles, and skewness with text copy.',
   },
+  {
+    path: '/tools/statistical-test-calculator',
+    kicker: 'Tool 04',
+    title: 'Statistical Test Calculator',
+    summary:
+      'Run one-sample, Welch two-sample, and paired t-tests, Chi-square, and Pearson correlation with plain-English verdicts.',
+  },
 ];
 
 export function GuidesPage({

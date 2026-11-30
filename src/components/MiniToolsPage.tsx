@@ -13,6 +13,7 @@ import type { GuideSlug, MiniToolId } from '../engine/routes';
 import { FriendlyFileError } from '../engine/uploadLimits';
 import { InteractiveChartCard } from './InteractiveChartsSection';
 import { HeroBlock, HeroLines, ScrollReveal } from './MotionPrimitives';
+import { StatisticalTestWorkbench } from './StatisticalTestWorkbench';
 
 interface MiniToolsPageProps {
   toolId: MiniToolId;
@@ -193,12 +194,67 @@ const TOOL_CONFIGS: Record<MiniToolId, ToolConfig> = {
       blurb: 'Understand how mean, median, spread, and outliers fit into a complete EDA workflow.',
     },
   },
+  'statistical-test-calculator': {
+    id: 'statistical-test-calculator',
+    navLabel: 'Statistical Tests',
+    kicker: 'Free Tool · Hypothesis Testing',
+    h1Lines: ['Statistical Test Calculator', 't-Test, Chi-Square & Correlation'],
+    intro:
+      'Test whether a difference or relationship in your data is real or could just be chance. Switch between one-sample t-test, Welch’s two-sample t-test, paired t-test, Chi-square test of independence, and Pearson correlation — everything runs locally, so your data never leaves your browser.',
+    exampleLabel: 'Worked test example',
+    exampleText: '31, 34, 29, 35, 32, 33, 36, 30, 34, 33',
+    steps: [
+      {
+        num: '01',
+        title: 'Pick the test that matches your question',
+        body: 'Choose one-sample t-test, Welch two-sample t-test, paired t-test, Chi-square count table, or Pearson correlation.',
+      },
+      {
+        num: '02',
+        title: 'Paste values or upload a table',
+        body: 'Paste comma-, space-, or tab-separated numbers (or upload a CSV/Excel file) — or click Try an example to test the worked sample.',
+      },
+      {
+        num: '03',
+        title: 'Read the plain-English verdict first',
+        body: 'See immediately whether the result is statistically significant at α = 0.05 (two-tailed), alongside exact t / χ² / r, degrees of freedom, and p-value.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'What is a p-value in plain words?',
+        answer:
+          'The p-value is the probability of seeing a difference or pattern at least this extreme purely by random chance if there were actually no real effect. Smaller p-values mean stronger evidence against pure chance.',
+      },
+      {
+        question: 'What does "statistically significant" mean?',
+        answer:
+          'Using the standard 0.05 (5%) threshold with a two-tailed test, p < 0.05 means a result this strong would happen less than 1 time in 20 by chance alone — so it is called statistically significant. It does not automatically mean the difference is large or practically important, nor does it prove cause and effect.',
+      },
+      {
+        question: 'Is my data uploaded to a server when I run a statistical test?',
+        answer:
+          'No. Every statistical formula and p-value calculation runs inside your browser tab using deterministic TypeScript math — your data never leaves your browser.',
+      },
+      {
+        question: 'When should I use a t-test vs. a Chi-square test?',
+        answer:
+          'Use a t-test when comparing averages of measured numbers (like revenue, delivery minutes, or test scores). Use a Chi-square test when comparing counts across categories in a table (like how many customers renewed vs. churned across two plans).',
+      },
+    ],
+    relatedGuide: {
+      slug: 'what-is-exploratory-data-analysis',
+      title: "What Is Exploratory Data Analysis (EDA)? A Beginner's Guide",
+      blurb: 'See how summary metrics, distributions, and hypothesis checks fit into everyday analysis.',
+    },
+  },
 };
 
 const ALL_TOOLS: MiniToolId[] = [
   'histogram-maker',
   'box-plot-maker',
   'descriptive-statistics-calculator',
+  'statistical-test-calculator',
 ];
 
 export function MiniToolsPage({
@@ -430,7 +486,10 @@ export function MiniToolsPage({
       {/* Interactive Tool Workbench */}
       <section aria-label="Interactive calculator workspace" className="band-primary pb-16 md:pb-24">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          {toolId === 'statistical-test-calculator' ? (
+            <StatisticalTestWorkbench />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
             {/* Left Column: Input Panel (Paste or Upload + Column Picker + Controls) */}
             <div className="lg:col-span-5 rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-7 space-y-5 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -852,6 +911,7 @@ export function MiniToolsPage({
               )}
             </div>
           </div>
+          )}
         </div>
       </section>
 
