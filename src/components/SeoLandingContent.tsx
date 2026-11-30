@@ -215,7 +215,7 @@ export function SeoLandingContent() {
             <ScrollReveal className="lg:col-span-5">
               <p className="meta-key mb-4">Meet The Maker</p>
               <h2 id="heading-contact" className="type-section">
-                Built by a real person — reach me directly
+                The person behind AutoAnalyst
               </h2>
 
               <div className="mt-8 flex items-center gap-4 sm:gap-5">
