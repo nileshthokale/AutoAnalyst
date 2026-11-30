@@ -13,6 +13,7 @@ import type { AnalysisReport, ChartSpec, ColumnType } from '../engine/types';
 import { formatMobileSamplingNotice } from '../engine/uploadLimits';
 import { DashboardToolbar } from './DashboardToolbar';
 import { DownloadsSection } from './DownloadsSection';
+import { GatedContentBlur, GuestScrollGateCard } from './GuestScrollGateCard';
 import { InteractiveChartCard } from './InteractiveChartsSection';
 import { EDITORIAL_EASE } from './MotionPrimitives';
 
@@ -23,6 +24,8 @@ interface StyleViewCommonProps {
   onOverrideColumn: (colName: string, newType: ColumnType | 'SKIP') => void;
   onResetOverrides: () => void;
   onRequireSignIn?: () => void;
+  guestScrollGate?: boolean;
+  onGuestGateSignIn?: (method: 'google' | 'email') => void;
   readOnly?: boolean;
   exportsDisabledReason?: string;
 }
@@ -34,98 +37,49 @@ export function VisualDashboardView({
   report,
   prefs,
   onRequireSignIn,
+  guestScrollGate = false,
+  onGuestGateSignIn,
   exportsDisabledReason,
 }: StyleViewCommonProps) {
   const { sections } = prefs;
   const leadInsight = report.insights[0] ?? null;
+  const freeVisualCharts = guestScrollGate ? report.charts.slice(0, 2) : report.charts;
+  const gatedVisualCharts = guestScrollGate ? report.charts.slice(2) : [];
+  const handleGateSignIn = (method: 'google' | 'email') => {
+    if (onGuestGateSignIn) {
+      onGuestGateSignIn(method);
+    } else if (onRequireSignIn) {
+      onRequireSignIn();
+    }
+  };
 
-  return (
-    <div data-dashboard-view="visual">
-      {/* Compact Visual KPI + Health Strip */}
-      <section className="band-primary pb-10 md:pb-12">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="rounded-[16px] aurora-panel border border-[var(--line-hairline)] p-4 sm:p-5">
-              <div className="meta-key text-[#111114]/70 dark:text-[#F7F3EA]/70">
-                {report.primaryMetric ? report.primaryMetric.label : 'Primary Measure'}
-              </div>
-              <div className="mt-2 text-2xl sm:text-3xl font-light text-[#111114] dark:text-[#F7F3EA] tabular-nums">
-                {report.primaryMetric ? report.primaryMetric.formattedValue : '—'}
-              </div>
-            </div>
+  const renderVisualChartTile = (chart: ChartSpec, idx: number) => {
+    const isWide =
+      chart.kind === 'line_trend' ||
+      idx === 0 ||
+      (chart.kind === 'correlation_heatmap' && (chart.heatmap?.labels.length ?? 0) >= 5);
+    return (
+      <div key={chart.id} className={isWide ? 'lg:col-span-2' : ''}>
+        <InteractiveChartCard
+          chart={chart}
+          index={idx}
+          large
+          takeaway={buildChartTakeaway(chart)}
+          onRequireSignIn={onRequireSignIn}
+          exportsDisabledReason={exportsDisabledReason}
+        />
+      </div>
+    );
+  };
 
-            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
-              <div className="meta-key">Data Health Score</div>
-              <div className="mt-2 text-2xl sm:text-3xl font-light text-[var(--band-fg)] tabular-nums">
-                {report.health.score}
-                <span className="text-sm text-[var(--band-muted)] ml-0.5">/100</span>
-              </div>
-              <div className="mt-1 text-xs text-[var(--band-muted)]">{report.health.label}</div>
-            </div>
-
-            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
-              <div className="meta-key">Clean Rows</div>
-              <div className="mt-2 text-2xl sm:text-3xl font-light text-[var(--band-fg)] tabular-nums">
-                {formatIndianNumber(report.rowCountClean)}
-              </div>
-              <div className="mt-1 text-xs text-[var(--band-muted)]">
-                {report.charts.length} visuals generated
-              </div>
-            </div>
-
-            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
-              <div className="meta-key">Headline</div>
-              <p className="mt-2 text-sm text-[var(--band-fg)] leading-snug line-clamp-2">
-                {leadInsight ? leadInsight.headline : report.managerQuestions[0]?.answer ?? report.industry}
-              </p>
-              {leadInsight && (
-                <p className="mt-1 text-[11px] text-[var(--band-muted)] truncate">{leadInsight.basis}</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Large Charts-First Gallery */}
-      {sections.charts && (
-        <section id="section-charts" className="band-contrast py-14 md:py-20 xl:py-24">
+  const supportingAndDownloads = (
+    <>
+      {guestScrollGate && sections.charts && gatedVisualCharts.length > 0 && (
+        <section className="band-contrast py-14 md:py-20 xl:py-24">
           <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
-            <div className="flex flex-wrap items-baseline justify-between gap-3 mb-8 sm:mb-10">
-              <div>
-                <p className="meta-key mb-2">Visual Gallery</p>
-                <h2 className="type-section">Every Chart at Full Scale</h2>
-              </div>
-              <p className="text-xs text-[var(--band-muted)]">
-                {report.charts.length} interactive {report.charts.length === 1 ? 'visual' : 'visuals'} with one-line takeaways
-              </p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
+              {gatedVisualCharts.map((chart, idx) => renderVisualChartTile(chart, idx + 2))}
             </div>
-
-            {report.charts.length === 0 ? (
-              <div className="p-6 sm:p-10 rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)]">
-                Not enough numeric or categorical columns were active to plot charts.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
-                {report.charts.map((chart, idx) => {
-                  const isWide =
-                    chart.kind === 'line_trend' ||
-                    idx === 0 ||
-                    (chart.kind === 'correlation_heatmap' && (chart.heatmap?.labels.length ?? 0) >= 5);
-                  return (
-                    <div key={chart.id} className={isWide ? 'lg:col-span-2' : ''}>
-                      <InteractiveChartCard
-                        chart={chart}
-                        index={idx}
-                        large
-                        takeaway={buildChartTakeaway(chart)}
-                        onRequireSignIn={onRequireSignIn}
-                        exportsDisabledReason={exportsDisabledReason}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </section>
       )}
@@ -262,6 +216,95 @@ export function VisualDashboardView({
         onRequireSignIn={onRequireSignIn}
         exportsDisabledReason={exportsDisabledReason}
       />
+    </>
+  );
+
+  return (
+    <div data-dashboard-view="visual">
+      {/* Compact Visual KPI + Health Strip */}
+      <section className="band-primary pb-10 md:pb-12">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="rounded-[16px] aurora-panel border border-[var(--line-hairline)] p-4 sm:p-5">
+              <div className="meta-key text-[#111114]/70 dark:text-[#F7F3EA]/70">
+                {report.primaryMetric ? report.primaryMetric.label : 'Primary Measure'}
+              </div>
+              <div className="mt-2 text-2xl sm:text-3xl font-light text-[#111114] dark:text-[#F7F3EA] tabular-nums">
+                {report.primaryMetric ? report.primaryMetric.formattedValue : '—'}
+              </div>
+            </div>
+
+            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
+              <div className="meta-key">Data Health Score</div>
+              <div className="mt-2 text-2xl sm:text-3xl font-light text-[var(--band-fg)] tabular-nums">
+                {report.health.score}
+                <span className="text-sm text-[var(--band-muted)] ml-0.5">/100</span>
+              </div>
+              <div className="mt-1 text-xs text-[var(--band-muted)]">{report.health.label}</div>
+            </div>
+
+            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
+              <div className="meta-key">Clean Rows</div>
+              <div className="mt-2 text-2xl sm:text-3xl font-light text-[var(--band-fg)] tabular-nums">
+                {formatIndianNumber(report.rowCountClean)}
+              </div>
+              <div className="mt-1 text-xs text-[var(--band-muted)]">
+                {report.charts.length} visuals generated
+              </div>
+            </div>
+
+            <div className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-4 sm:p-5">
+              <div className="meta-key">Headline</div>
+              <p className="mt-2 text-sm text-[var(--band-fg)] leading-snug line-clamp-2">
+                {leadInsight ? leadInsight.headline : report.managerQuestions[0]?.answer ?? report.industry}
+              </p>
+              {leadInsight && (
+                <p className="mt-1 text-[11px] text-[var(--band-muted)] truncate">{leadInsight.basis}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Large Charts-First Gallery */}
+      {sections.charts && (
+        <section id="section-charts" className="band-contrast py-14 md:py-20 xl:py-24">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
+            <div className="flex flex-wrap items-baseline justify-between gap-3 mb-8 sm:mb-10">
+              <div>
+                <p className="meta-key mb-2">Visual Gallery</p>
+                <h2 className="type-section">Every Chart at Full Scale</h2>
+              </div>
+              <p className="text-xs text-[var(--band-muted)]">
+                {report.charts.length} interactive {report.charts.length === 1 ? 'visual' : 'visuals'} with one-line takeaways
+              </p>
+            </div>
+
+            {freeVisualCharts.length === 0 ? (
+              <div className="p-6 sm:p-10 rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)]">
+                Not enough numeric or categorical columns were active to plot charts.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
+                {freeVisualCharts.map((chart, idx) => renderVisualChartTile(chart, idx))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {guestScrollGate ? (
+        <>
+          <GuestScrollGateCard
+            style="visual"
+            bandClass="band-primary"
+            onSignIn={handleGateSignIn}
+          />
+          <GatedContentBlur>{supportingAndDownloads}</GatedContentBlur>
+        </>
+      ) : (
+        supportingAndDownloads
+      )}
     </div>
   );
 }
@@ -276,6 +319,8 @@ export function CompactDashboardView({
   onOverrideColumn,
   onResetOverrides,
   onRequireSignIn,
+  guestScrollGate = false,
+  onGuestGateSignIn,
   readOnly = false,
   exportsDisabledReason,
 }: StyleViewCommonProps) {
@@ -287,6 +332,116 @@ export function CompactDashboardView({
   useEffect(() => {
     setPreviewLimit(15);
   }, [report.id]);
+
+  const handleGateSignIn = (method: 'google' | 'email') => {
+    if (onGuestGateSignIn) {
+      onGuestGateSignIn(method);
+    } else if (onRequireSignIn) {
+      onRequireSignIn();
+    }
+  };
+
+  const renderCompactChartCard = (chart: ChartSpec) => {
+    const isHeatmap = chart.kind === 'correlation_heatmap';
+    const maxV = isHeatmap ? 1 : Math.max(...chart.data.map((d) => Math.abs(d.value)), 1);
+    return (
+      <div
+        key={chart.id}
+        data-chart-kind={chart.kind}
+        className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden flex flex-col justify-between"
+      >
+        <div>
+          <div className="px-3.5 py-2.5 bg-[var(--band-bg)] border-b border-[var(--line-hairline)] flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-[var(--band-fg)] truncate">{chart.title}</div>
+              <div className="text-[11px] text-[var(--band-muted)] truncate">
+                {chart.xLabel} / {chart.yLabel}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={Boolean(exportsDisabledReason)}
+              onClick={async () => {
+                if (exportsDisabledReason) return;
+                if (onRequireSignIn) {
+                  onRequireSignIn();
+                  return;
+                }
+                const dark = document.documentElement.classList.contains('dark');
+                const { downloadChartAsPng } = await import('../engine/chartPngExporter');
+                await downloadChartAsPng(chart, {
+                  dark,
+                  takeaway: buildChartTakeaway(chart),
+                });
+              }}
+              aria-label={exportsDisabledReason ?? 'Download this chart as PNG'}
+              title={exportsDisabledReason ?? 'Download this chart as PNG'}
+              data-chart-png-btn={chart.id}
+              className="no-print shrink-0 w-7 h-7 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+                />
+              </svg>
+            </button>
+          </div>
+          <table className="w-full text-left border-collapse text-xs">
+            <tbody>
+              {chart.data.slice(0, 8).map((pt, ptIdx) => {
+                const pct = Math.max(3, (Math.abs(pt.value) / maxV) * 100);
+                return (
+                  <tr
+                    key={`${pt.label}-${ptIdx}`}
+                    className="border-b border-[var(--line-hairline)] last:border-b-0"
+                  >
+                    <td className="px-3.5 py-1.5 text-[var(--band-fg)] truncate max-w-[130px]">
+                      {pt.label}
+                    </td>
+                    <td className="px-2 py-1.5 w-20">
+                      <div className="h-1.5 w-full rounded-full bg-[var(--band-chart-track)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor:
+                              isHeatmap && pt.value < 0
+                                ? 'var(--band-chart-secondary)'
+                                : 'var(--band-chart-primary)',
+                          }}
+                        />
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-1.5 text-right tabular-nums text-[var(--band-fg)] whitespace-nowrap">
+                      {isHeatmap
+                        ? `${pt.value > 0 ? '+' : ''}${pt.value.toFixed(2)}`
+                        : formatMeasure(pt.value, {
+                            isCurrency: chart.isCurrencyY,
+                            isPercentage: chart.isPercentageY,
+                            compact: true,
+                          })}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="px-3.5 py-2 bg-[var(--band-bg)] border-t border-[var(--line-hairline)] text-[11px] text-[var(--band-muted)] truncate">
+          {buildChartTakeaway(chart)}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div data-dashboard-view="compact" className="band-primary">
@@ -382,13 +537,34 @@ export function CompactDashboardView({
             </div>
           )}
 
-          {/* 2-Column Dense Grid: Manager Questions + Key Insights */}
-          {(sections.questions || sections.insights) && (
-            <div
-              className={`grid grid-cols-1 ${
-                sections.questions && sections.insights ? 'lg:grid-cols-2' : ''
-              } gap-4 items-start`}
-            >
+          {/* Free first 2 compact charts when guest scroll gate is active */}
+          {guestScrollGate && sections.charts && report.charts.length > 0 && (
+            <div id="section-charts" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {report.charts.slice(0, 2).map((chart) => renderCompactChartCard(chart))}
+            </div>
+          )}
+
+          {/* In-flow Guest Scroll Gate Card (Compact style) */}
+          {guestScrollGate && (
+            <GuestScrollGateCard style="compact" inline onSignIn={handleGateSignIn} />
+          )}
+
+          {(() => {
+            const compactLowerSections = (
+              <div className="space-y-5">
+                {guestScrollGate && sections.charts && report.charts.length > 2 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {report.charts.slice(2).map((chart) => renderCompactChartCard(chart))}
+                  </div>
+                )}
+
+                {/* 2-Column Dense Grid: Manager Questions + Key Insights */}
+                {(sections.questions || sections.insights) && (
+                  <div
+                    className={`grid grid-cols-1 ${
+                      sections.questions && sections.insights ? 'lg:grid-cols-2' : ''
+                    } gap-4 items-start`}
+                  >
               {sections.questions && (
                 <div
                   id="section-questions"
@@ -472,103 +648,10 @@ export function CompactDashboardView({
             </div>
           )}
 
-          {/* Dense Chart Breakdown Tables (Numbers over decoration) */}
-          {sections.charts && report.charts.length > 0 && (
+          {/* Dense Chart Breakdown Tables (Numbers over decoration) — full view when ungated */}
+          {!guestScrollGate && sections.charts && report.charts.length > 0 && (
             <div id="section-charts" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {report.charts.map((chart) => {
-                const isHeatmap = chart.kind === 'correlation_heatmap';
-                const maxV = isHeatmap
-                  ? 1
-                  : Math.max(...chart.data.map((d) => Math.abs(d.value)), 1);
-                return (
-                  <div
-                    key={chart.id}
-                    data-chart-kind={chart.kind}
-                    className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="px-3.5 py-2.5 bg-[var(--band-bg)] border-b border-[var(--line-hairline)] flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-[var(--band-fg)] truncate">
-                            {chart.title}
-                          </div>
-                          <div className="text-[11px] text-[var(--band-muted)] truncate">
-                            {chart.xLabel} / {chart.yLabel}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={Boolean(exportsDisabledReason)}
-                          onClick={async () => {
-                            if (exportsDisabledReason) return;
-                            if (onRequireSignIn) {
-                              onRequireSignIn();
-                              return;
-                            }
-                            const dark = document.documentElement.classList.contains('dark');
-                            const { downloadChartAsPng } = await import('../engine/chartPngExporter');
-                            await downloadChartAsPng(chart, {
-                              dark,
-                              takeaway: buildChartTakeaway(chart),
-                            });
-                          }}
-                          aria-label={exportsDisabledReason ?? 'Download this chart as PNG'}
-                          title={exportsDisabledReason ?? 'Download this chart as PNG'}
-                          data-chart-png-btn={chart.id}
-                          className="no-print shrink-0 w-7 h-7 rounded-full bg-[var(--band-alt)] border border-[var(--line-hairline)] text-[var(--band-secondary)] hover:bg-[var(--band-inv-bg)] hover:text-[var(--band-inv-fg)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-                          </svg>
-                        </button>
-                      </div>
-                      <table className="w-full text-left border-collapse text-xs">
-                        <tbody>
-                          {chart.data.slice(0, 8).map((pt, ptIdx) => {
-                            const pct = Math.max(3, (Math.abs(pt.value) / maxV) * 100);
-                            return (
-                              <tr
-                                key={`${pt.label}-${ptIdx}`}
-                                className="border-b border-[var(--line-hairline)] last:border-b-0"
-                              >
-                                <td className="px-3.5 py-1.5 text-[var(--band-fg)] truncate max-w-[130px]">
-                                  {pt.label}
-                                </td>
-                                <td className="px-2 py-1.5 w-20">
-                                  <div className="h-1.5 w-full rounded-full bg-[var(--band-chart-track)] overflow-hidden">
-                                    <div
-                                      className="h-full rounded-full"
-                                      style={{
-                                        width: `${pct}%`,
-                                        backgroundColor:
-                                          isHeatmap && pt.value < 0
-                                            ? 'var(--band-chart-secondary)'
-                                            : 'var(--band-chart-primary)',
-                                      }}
-                                    />
-                                  </div>
-                                </td>
-                                <td className="px-3.5 py-1.5 text-right tabular-nums text-[var(--band-fg)] whitespace-nowrap">
-                                  {isHeatmap
-                                    ? `${pt.value > 0 ? '+' : ''}${pt.value.toFixed(2)}`
-                                    : formatMeasure(pt.value, {
-                                        isCurrency: chart.isCurrencyY,
-                                        isPercentage: chart.isPercentageY,
-                                        compact: true,
-                                      })}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="px-3.5 py-2 bg-[var(--band-bg)] border-t border-[var(--line-hairline)] text-[11px] text-[var(--band-muted)] truncate">
-                      {buildChartTakeaway(chart)}
-                    </div>
-                  </div>
-                );
-              })}
+              {report.charts.map((chart) => renderCompactChartCard(chart))}
             </div>
           )}
 
@@ -800,17 +883,38 @@ export function CompactDashboardView({
               )}
             </div>
           )}
+              </div>
+            );
+            return guestScrollGate ? (
+              <GatedContentBlur>{compactLowerSections}</GatedContentBlur>
+            ) : (
+              compactLowerSections
+            );
+          })()}
         </div>
       </section>
 
-      <DownloadsSection
-        report={report}
-        bandClass="band-primary"
-        sectionNumber="04"
-        dashboardPrefs={prefs}
-        onRequireSignIn={onRequireSignIn}
-        exportsDisabledReason={exportsDisabledReason}
-      />
+      {guestScrollGate ? (
+        <GatedContentBlur>
+          <DownloadsSection
+            report={report}
+            bandClass="band-primary"
+            sectionNumber="04"
+            dashboardPrefs={prefs}
+            onRequireSignIn={onRequireSignIn}
+            exportsDisabledReason={exportsDisabledReason}
+          />
+        </GatedContentBlur>
+      ) : (
+        <DownloadsSection
+          report={report}
+          bandClass="band-primary"
+          sectionNumber="04"
+          dashboardPrefs={prefs}
+          onRequireSignIn={onRequireSignIn}
+          exportsDisabledReason={exportsDisabledReason}
+        />
+      )}
     </div>
   );
 }
@@ -822,6 +926,7 @@ interface PresentSlide {
   id: string;
   kicker: string;
   title: string;
+  gated?: boolean;
   render: () => React.ReactNode;
 }
 
@@ -833,6 +938,8 @@ interface PresentDashboardViewProps {
   onResetSections: () => void;
   onExitPresent: () => void;
   onRequireSignIn?: () => void;
+  guestScrollGate?: boolean;
+  onGuestGateSignIn?: (method: 'google' | 'email') => void;
   exportsDisabledReason?: string;
 }
 
@@ -844,10 +951,20 @@ export function PresentDashboardView({
   onResetSections,
   onExitPresent,
   onRequireSignIn,
+  guestScrollGate = false,
+  onGuestGateSignIn,
   exportsDisabledReason,
 }: PresentDashboardViewProps) {
   const { sections } = prefs;
   const [slideIdx, setSlideIdx] = useState(0);
+
+  const handleGateSignIn = (method: 'google' | 'email') => {
+    if (onGuestGateSignIn) {
+      onGuestGateSignIn(method);
+    } else if (onRequireSignIn) {
+      onRequireSignIn();
+    }
+  };
 
   const slides: PresentSlide[] = useMemo(() => {
     const list: PresentSlide[] = [];
@@ -937,12 +1054,37 @@ export function PresentDashboardView({
       ),
     });
 
+    // When guest scroll gate is active, place the first 2 chart slides right after Overview (free)
+    if (guestScrollGate && sections.charts && report.charts.length > 0) {
+      report.charts.slice(0, 2).forEach((chart: ChartSpec, idx: number) => {
+        list.push({
+          id: `chart-${chart.id}`,
+          kicker: `Visual ${idx + 1} of ${report.charts.length}`,
+          title: chart.title,
+          gated: false,
+          render: () => (
+            <div className="band-contrast max-w-[960px] mx-auto">
+              <InteractiveChartCard
+                chart={chart}
+                index={idx}
+                large
+                takeaway={buildChartTakeaway(chart)}
+                onRequireSignIn={onRequireSignIn}
+                exportsDisabledReason={exportsDisabledReason}
+              />
+            </div>
+          ),
+        });
+      });
+    }
+
     // Slide 2: Manager Questions
     if (sections.questions && report.managerQuestions.length > 0) {
       list.push({
         id: 'questions',
         kicker: 'Manager Questions',
         title: 'Key Answers for Leadership',
+        gated: guestScrollGate,
         render: () => (
           <div className="space-y-6">
             {report.periodComparison && (
@@ -997,6 +1139,7 @@ export function PresentDashboardView({
         id: 'insights',
         kicker: 'Key Insights',
         title: 'What Stood Out in the Numbers',
+        gated: guestScrollGate,
         render: () => (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {report.insights.slice(0, 4).map((ins, idx) => (
@@ -1034,6 +1177,7 @@ export function PresentDashboardView({
         id: 'signals',
         kicker: 'Signals',
         title: 'Alerts & Key Relationships',
+        gated: guestScrollGate,
         render: () => (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {sections.alerts && report.anomalyAlerts.length > 0 && (
@@ -1088,11 +1232,15 @@ export function PresentDashboardView({
 
     // Chart Slides (1 large visual per slide for projector legibility)
     if (sections.charts && report.charts.length > 0) {
-      report.charts.forEach((chart: ChartSpec, idx: number) => {
+      const remainingCharts = guestScrollGate ? report.charts.slice(2) : report.charts;
+      const chartOffset = guestScrollGate ? 2 : 0;
+      remainingCharts.forEach((chart: ChartSpec, relIdx: number) => {
+        const idx = relIdx + chartOffset;
         list.push({
           id: `chart-${chart.id}`,
           kicker: `Visual ${idx + 1} of ${report.charts.length}`,
           title: chart.title,
+          gated: guestScrollGate,
           render: () => (
             <div className="band-contrast max-w-[960px] mx-auto">
               <InteractiveChartCard
@@ -1115,6 +1263,7 @@ export function PresentDashboardView({
         id: 'health',
         kicker: 'Data Health & Cleaning',
         title: `Data Health Score: ${report.health.score}/100 (${report.health.label})`,
+        gated: guestScrollGate,
         render: () => (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-5 rounded-[20px] bg-[#181820] border border-[#F7F3EA]/14 p-7 sm:p-9 space-y-5">
@@ -1145,7 +1294,7 @@ export function PresentDashboardView({
     }
 
     return list;
-  }, [report, sections, onRequireSignIn, exportsDisabledReason]);
+  }, [report, sections, onRequireSignIn, exportsDisabledReason, guestScrollGate]);
 
   const clampedIdx = Math.min(slideIdx, Math.max(0, slides.length - 1));
   const activeSlide = slides[clampedIdx] ?? slides[0];
@@ -1253,7 +1402,16 @@ export function PresentDashboardView({
                   <h2 className="mt-2 sm:mt-3 font-serif-display text-3xl sm:text-5xl text-[#F7F3EA] leading-[1.1] break-words">
                     {activeSlide.title}
                   </h2>
-                  <div className="mt-7 sm:mt-10">{activeSlide.render()}</div>
+                  <div className="mt-7 sm:mt-10">
+                    {activeSlide.gated ? (
+                      <div className="space-y-8">
+                        <GuestScrollGateCard style="present" inline onSignIn={handleGateSignIn} />
+                        <GatedContentBlur darkSurface>{activeSlide.render()}</GatedContentBlur>
+                      </div>
+                    ) : (
+                      activeSlide.render()
+                    )}
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

@@ -82,7 +82,14 @@ const PROCESSING_STAGE_COUNT = 6;
 
 type LoginReturnTarget =
   | { kind: 'public-path'; pathname: string }
-  | { kind: 'app-step'; step: AppStep; activeNav: NavTarget; scrollId?: string };
+  | {
+      kind: 'app-step';
+      step: AppStep;
+      activeNav: NavTarget;
+      scrollId?: string;
+      scrollY?: number;
+      sampleId?: string;
+    };
 
 function saveLoginReturnTarget(target: LoginReturnTarget | null): void {
   if (typeof window === 'undefined') return;
@@ -107,11 +114,23 @@ function loadLoginReturnTarget(): LoginReturnTarget | null {
       return { kind: 'public-path', pathname: parsed.pathname };
     }
     if (parsed.kind === 'app-step' && typeof parsed.step === 'string' && typeof parsed.activeNav === 'string') {
+      const appParsed = parsed as {
+        step: AppStep;
+        activeNav: NavTarget;
+        scrollId?: unknown;
+        scrollY?: unknown;
+        sampleId?: unknown;
+      };
       return {
         kind: 'app-step',
-        step: parsed.step as AppStep,
-        activeNav: parsed.activeNav as NavTarget,
-        scrollId: typeof parsed.scrollId === 'string' ? parsed.scrollId : undefined,
+        step: appParsed.step,
+        activeNav: appParsed.activeNav,
+        scrollId: typeof appParsed.scrollId === 'string' ? appParsed.scrollId : undefined,
+        scrollY:
+          typeof appParsed.scrollY === 'number' && Number.isFinite(appParsed.scrollY) && appParsed.scrollY >= 0
+            ? appParsed.scrollY
+            : undefined,
+        sampleId: typeof appParsed.sampleId === 'string' ? appParsed.sampleId : undefined,
       };
     }
   } catch {
@@ -273,6 +292,8 @@ export default function App() {
   const themeTransitionTimerRef = useRef<number | null>(null);
   const gatedToastTimerRef = useRef<number | null>(null);
   const pendingScrollIdRef = useRef<string | null>(null);
+  const pendingScrollYRef = useRef<number | null>(null);
+  const activeSampleIdRef = useRef<string | null>(null);
   const loginReturnRef = useRef<LoginReturnTarget | null>(loadLoginReturnTarget());
   const analyzerModuleRef = useRef<typeof import('./engine/analyzer') | null>(null);
 
@@ -628,6 +649,7 @@ export default function App() {
     clearProcessingTimer();
     clearGatedToast();
     pendingScrollIdRef.current = null;
+    pendingScrollYRef.current = null;
 
     if (isLocalMode) {
       window.history.replaceState({}, '', '/');
@@ -660,6 +682,12 @@ export default function App() {
           kind: 'app-step',
           step,
           activeNav,
+          scrollY:
+            step === 'dashboard' && typeof window !== 'undefined'
+              ? Math.round(window.scrollY)
+              : undefined,
+          sampleId:
+            step === 'dashboard' ? (activeSampleIdRef.current ?? undefined) : undefined,
         };
       } else {
         resolvedReturn = {
@@ -735,6 +763,15 @@ export default function App() {
     setPublicRoute({ kind: 'app' });
 
     if (target?.kind === 'app-step') {
+      if (target.step === 'dashboard' && !keepGuestSampleReport && target.sampleId) {
+        const matchingSample = SAMPLE_CATALOG.find((s) => s.id === target.sampleId);
+        if (matchingSample) {
+          pendingScrollYRef.current =
+            typeof target.scrollY === 'number' && target.scrollY > 0 ? target.scrollY : null;
+          void handleSampleSelected(matchingSample);
+          return;
+        }
+      }
       const destStep =
         target.step === 'signin' || (target.step === 'dashboard' && !keepGuestSampleReport)
           ? 'upload'
@@ -743,6 +780,12 @@ export default function App() {
       setActiveNav(destStep === 'upload' && target.activeNav === 'dashboard' ? 'home' : target.activeNav);
       if (target.scrollId) {
         pendingScrollIdRef.current = target.scrollId;
+      } else if (
+        destStep === 'dashboard' &&
+        typeof target.scrollY === 'number' &&
+        target.scrollY > 0
+      ) {
+        pendingScrollYRef.current = target.scrollY;
       } else {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
@@ -765,6 +808,8 @@ export default function App() {
     clearSavedLiveUser();
     disableGoogleAutoSelect();
     pendingScrollIdRef.current = null;
+    pendingScrollYRef.current = null;
+    activeSampleIdRef.current = null;
     loginReturnRef.current = null;
     saveLoginReturnTarget(null);
     historyLoadSeqRef.current += 1;
@@ -927,7 +972,9 @@ export default function App() {
       setReport(computedReport);
       setStep('dashboard');
       setActiveNav('dashboard');
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      if (pendingScrollYRef.current === null) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
       return;
     }
 
@@ -946,7 +993,9 @@ export default function App() {
           setReport(computedReport);
           setStep('dashboard');
           setActiveNav('dashboard');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          if (pendingScrollYRef.current === null) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
         });
       }
     }, stepDelay);
@@ -1032,6 +1081,8 @@ export default function App() {
     clearProcessingTimer();
     clearGatedToast();
     pendingScrollIdRef.current = null;
+    pendingScrollYRef.current = null;
+    activeSampleIdRef.current = null;
     setUploadError(null);
     setCleaningContext(null);
     setOverrides({});
@@ -1076,6 +1127,8 @@ export default function App() {
 
     clearProcessingTimer();
     pendingScrollIdRef.current = null;
+    pendingScrollYRef.current = null;
+    activeSampleIdRef.current = null;
     setUploadError(null);
     setActiveHistoryMeta(null);
     setCleaningContext(null);
@@ -1145,6 +1198,7 @@ export default function App() {
       return;
     }
     setUploadError(null);
+    activeSampleIdRef.current = null;
     try {
       const { parsePastedTableText } = await import('./engine/parsers');
       const parsed = parsePastedTableText(text);
@@ -1168,6 +1222,7 @@ export default function App() {
       setPublicRoute({ kind: 'app' });
     }
     setUploadError(null);
+    activeSampleIdRef.current = sample.id;
     const { buildSampleById } = await import('./engine/samples');
     const parsed = buildSampleById(sample.id);
     await runAnalysisPipeline(parsed);
@@ -1236,15 +1291,40 @@ export default function App() {
   useEffect(() => {
     hasMountedRef.current = true;
     const id = pendingScrollIdRef.current;
-    if (!id) return;
-    pendingScrollIdRef.current = null;
-    window.requestAnimationFrame(() => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
-  }, [screenKey]);
+    if (id) {
+      pendingScrollIdRef.current = null;
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+      return;
+    }
+
+    const targetY = pendingScrollYRef.current;
+    if (targetY !== null && publicRoute.kind === 'app' && effectiveStep === 'dashboard' && report) {
+      pendingScrollYRef.current = null;
+      let cancelled = false;
+      let attempts = 0;
+      const restoreScroll = () => {
+        if (cancelled) return;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (maxScroll >= targetY || attempts >= 18) {
+          window.scrollTo({ top: Math.min(targetY, maxScroll), behavior: 'auto' });
+          return;
+        }
+        attempts += 1;
+        window.requestAnimationFrame(restoreScroll);
+      };
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(restoreScroll);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [screenKey, publicRoute.kind, effectiveStep, report]);
 
   const isFirstHomePreloader =
     publicRoute.kind === 'app' &&
@@ -1426,6 +1506,19 @@ export default function App() {
                           kind: 'app-step',
                           step: 'dashboard',
                           activeNav: 'dashboard',
+                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
+                          sampleId: activeSampleIdRef.current ?? undefined,
+                        },
+                      })
+                    }
+                    onGuestGateSignIn={() =>
+                      openLoginPage({
+                        returnTarget: {
+                          kind: 'app-step',
+                          step: 'dashboard',
+                          activeNav: 'dashboard',
+                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
+                          sampleId: activeSampleIdRef.current ?? undefined,
                         },
                       })
                     }
@@ -1436,6 +1529,8 @@ export default function App() {
                           kind: 'app-step',
                           step: 'dashboard',
                           activeNav: 'dashboard',
+                          scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0,
+                          sampleId: activeSampleIdRef.current ?? undefined,
                         },
                       })
                     }

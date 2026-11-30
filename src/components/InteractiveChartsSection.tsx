@@ -14,6 +14,7 @@ interface InteractiveChartsSectionProps {
   report: AnalysisReport;
   bandClass?: 'band-primary' | 'band-contrast';
   sectionNumber?: string;
+  sectionId?: string;
   chartsOverride?: ChartSpec[];
   title?: string;
   subtitle?: string;
@@ -1280,6 +1281,7 @@ export function InteractiveChartsSection({
   report,
   bandClass = 'band-primary',
   sectionNumber = '04',
+  sectionId = 'section-charts',
   chartsOverride,
   title = 'Automatic Charts',
   subtitle = 'Each chart is chosen to match its column types — ordered scales stay in logical order, and large numbers use ₹ Lakh / Crore formatting.',
@@ -1287,17 +1289,18 @@ export function InteractiveChartsSection({
   exportsDisabledReason,
 }: InteractiveChartsSectionProps) {
   const charts = chartsOverride ?? report.charts;
+  const headingId = sectionId === 'section-charts' ? 'heading-charts' : `heading-${sectionId}`;
 
   return (
     <section
-      id="section-charts"
-      aria-labelledby="heading-charts"
+      id={sectionId}
+      aria-labelledby={headingId}
       className={`${bandClass} py-16 md:py-24 xl:py-32 scroll-mt-20`}
     >
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
         <ScrollReveal>
           <p className="meta-key mb-4">{sectionNumber} · Visuals</p>
-          <h2 id="heading-charts" className="type-section max-w-[48rem]">
+          <h2 id={headingId} className="type-section max-w-[48rem]">
             {title}
           </h2>
           <p className="mt-4 sm:mt-5 type-body text-[var(--band-secondary)] max-w-[44rem]">
