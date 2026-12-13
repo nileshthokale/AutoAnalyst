@@ -21,6 +21,7 @@ import { DashboardToolbar } from './DashboardToolbar';
 import { DownloadsSection } from './DownloadsSection';
 import { GatedContentBlur, GuestScrollGateCard } from './GuestScrollGateCard';
 import { HealthScoreSection } from './HealthScoreSection';
+import { TopProductsSection } from './TopProductsSection';
 import { InteractiveChartsSection } from './InteractiveChartsSection';
 import { KeyInsightsSection } from './KeyInsightsSection';
 import { ManagerQuestionsSection } from './ManagerQuestionsSection';
@@ -232,15 +233,18 @@ export const ReportView = memo(function ReportView({
           ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-signals', label: '03 Signals' }
           : null,
         sections.charts ? { href: '#section-charts', label: '04 Charts' } : null,
+        sections.topProducts && report.topProducts
+          ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-top-products', label: '05 Top Products' }
+          : null,
         sections.health
-          ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-health', label: '05 Health' }
+          ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-health', label: '06 Health' }
           : null,
         sections.columnExplorer || sections.dataPreview
-          ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-explorer', label: '06 Columns' }
+          ? { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-explorer', label: '07 Columns' }
           : null,
-        { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-downloads', label: '07 Exports' },
+        { href: isSampleGuestGateActive ? '#guest-scroll-gate' : '#section-downloads', label: '08 Exports' },
       ].filter((p): p is { href: string; label: string } => p !== null),
-    [sections, isSampleGuestGateActive]
+    [sections, isSampleGuestGateActive, report.topProducts]
   );
 
   const guestGate = isGuestMode ? onGuestExportAttempt : undefined;
@@ -776,10 +780,19 @@ export const ReportView = memo(function ReportView({
                 />
               )}
 
+              {/* Top Products ranking */}
+              {sections.topProducts && report.topProducts && (
+                <TopProductsSection
+                  report={report}
+                  bandClass="band-contrast"
+                  sectionNumber="05"
+                />
+              )}
+
               <DownloadsSection
                 report={report}
                 bandClass="band-primary"
-                sectionNumber="05"
+                sectionNumber="06"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
                 onShareLink={handleShareLinkClick}
@@ -1111,8 +1124,12 @@ export const ReportView = memo(function ReportView({
                 />
               )}
 
+              {sections.topProducts && report.topProducts && (
+                <TopProductsSection report={report} bandClass="band-contrast" sectionNumber="05" />
+              )}
+
               {sections.health && (
-                <HealthScoreSection report={report} bandClass="band-contrast" sectionNumber="05" />
+                <HealthScoreSection report={report} bandClass="band-contrast" sectionNumber="06" />
               )}
 
               {(sections.columnExplorer || sections.dataPreview) && (
@@ -1123,7 +1140,7 @@ export const ReportView = memo(function ReportView({
                     onOverrideColumn={onOverrideColumn}
                     onResetOverrides={onResetOverrides}
                     bandClass="band-primary"
-                    sectionNumber="06"
+                    sectionNumber="07"
                     showColumnExplorer={sections.columnExplorer}
                     showDataPreview={sections.dataPreview}
                     readOnly={isHistoryReadOnly}
@@ -1135,7 +1152,7 @@ export const ReportView = memo(function ReportView({
               <DownloadsSection
                 report={report}
                 bandClass="band-primary"
-                sectionNumber="07"
+                sectionNumber="08"
                 dashboardPrefs={prefs}
                 onRequireSignIn={guestGate}
                 onShareLink={handleShareLinkClick}

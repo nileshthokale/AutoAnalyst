@@ -289,6 +289,39 @@ export const VisualDashboardView = memo(function VisualDashboardView({
                 </ul>
               </details>
             )}
+
+            {sections.topProducts && report.topProducts && (
+              <details
+                id="section-top-products"
+                className="rounded-[16px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-6"
+              >
+                <summary className="cursor-pointer font-medium text-base text-[var(--band-fg)] list-none flex items-center justify-between gap-4">
+                  <span>
+                    {report.topProducts.title} · {report.topProducts.items[0]?.name} leads at{' '}
+                    {formatMeasure(report.topProducts.items[0]?.value ?? 0, {
+                      isCurrency: report.topProducts.isCurrency,
+                      compact: true,
+                    })}
+                  </span>
+                  <span className="meta-key">Expand</span>
+                </summary>
+                <ol className="mt-4 pt-4 border-t border-[var(--line-hairline)] space-y-2 text-sm">
+                  {report.topProducts.items.slice(0, 5).map((item, idx) => (
+                    <li key={item.name} className="flex items-baseline justify-between gap-4">
+                      <span className="text-[var(--band-fg)]">
+                        <span className="meta-key mr-2 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
+                        {item.name}
+                      </span>
+                      <span className="text-[var(--band-secondary)] tabular-nums shrink-0">
+                        {formatMeasure(item.value, { isCurrency: report.topProducts!.isCurrency, compact: true })}
+                        {' · '}
+                        {item.sharePct}% of total
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
           </div>
         </section>
       )}
@@ -653,7 +686,7 @@ export const CompactDashboardView = memo(function CompactDashboardView({
           )}
 
           {/* Dense Signals & Health Grid */}
-          {(sections.alerts || sections.correlations || sections.health) && (
+          {(sections.alerts || sections.correlations || sections.health || (sections.topProducts && report.topProducts)) && (
             <div id="section-signals" className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
               {sections.alerts && (
                 <div className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden">
@@ -737,6 +770,33 @@ export const CompactDashboardView = memo(function CompactDashboardView({
                       <div key={item.id} className="p-3.5">
                         <div className="font-medium text-[var(--band-fg)]">{item.summary}</div>
                         <div className="text-[11px] text-[var(--band-muted)] mt-0.5">{item.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {sections.topProducts && report.topProducts && (
+                <div
+                  id="section-top-products"
+                  className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden"
+                >
+                  <div className="px-3.5 py-2.5 bg-[var(--band-bg)] border-b border-[var(--line-hairline)] flex items-center justify-between text-xs font-medium uppercase tracking-[0.04em]">
+                    <span>{report.topProducts.title}</span>
+                    <span className="tabular-nums">Top {report.topProducts.items.length}</span>
+                  </div>
+                  <div className="divide-y divide-[var(--line-hairline)] text-xs">
+                    {report.topProducts.items.slice(0, 5).map((item, idx) => (
+                      <div key={item.name} className="p-3.5 flex items-baseline justify-between gap-2">
+                        <span className="font-medium text-[var(--band-fg)]">
+                          <span className="text-[var(--band-muted)] tabular-nums mr-2">{idx + 1}.</span>
+                          {item.name}
+                        </span>
+                        <span className="tabular-nums text-[var(--band-secondary)] shrink-0">
+                          {formatMeasure(item.value, { isCurrency: report.topProducts!.isCurrency, compact: true })}
+                          {' · '}
+                          {item.sharePct}%
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1181,7 +1241,47 @@ export const PresentDashboardView = memo(function PresentDashboardView({
       });
     }
 
-    // Slide 4: Alerts & Correlations
+    // Slide 4: Top Products ranking
+    if (sections.topProducts && report.topProducts) {
+      const ranking = report.topProducts;
+      list.push({
+        id: 'top-products',
+        kicker: ranking.title,
+        title: `Ranked by ${ranking.metricLabel} — Highest First`,
+        gated: guestScrollGate,
+        render: () => (
+          <div className="space-y-3 sm:space-y-4 max-w-[960px] mx-auto">
+            {ranking.items.slice(0, 8).map((item, idx) => (
+              <div
+                key={item.name}
+                className="rounded-[18px] bg-[#181820] border border-[#F7F3EA]/14 px-5 py-4 sm:px-7 sm:py-5 flex flex-wrap items-baseline gap-x-4 gap-y-1"
+              >
+                <span className="meta-key text-[#9E9990] w-8 shrink-0 tabular-nums">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
+                <span className="text-lg sm:text-xl font-light text-[#F7F3EA] min-w-0 flex-1">
+                  {item.name}
+                </span>
+                <span className="text-lg sm:text-xl text-[#F7F3EA] tabular-nums shrink-0">
+                  {formatMeasure(item.value, { isCurrency: ranking.isCurrency, compact: true })}
+                </span>
+                <span className="meta-key text-[#9E9990] shrink-0 tabular-nums">
+                  {item.sharePct}% of total
+                </span>
+              </div>
+            ))}
+            <p className="pt-2 text-xs text-[#9E9990]">
+              {ranking.title} total{' '}
+              {formatMeasure(ranking.total, { isCurrency: ranking.isCurrency, compact: true })}
+              {' · '}Based on {formatIndianNumber(report.rowCountClean)} {report.entityNoun}
+              {report.dateRangeLabel ? `, ${report.dateRangeLabel}` : ''}
+            </p>
+          </div>
+        ),
+      });
+    }
+
+    // Slide 5: Alerts & Correlations
     if (
       (sections.alerts && report.anomalyAlerts.length > 0) ||
       (sections.correlations && report.topCorrelations.length > 0)

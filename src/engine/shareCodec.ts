@@ -62,6 +62,7 @@ export interface SharedReportPayload {
   anomalyAlerts: AnalysisReport['anomalyAlerts'];
   topCorrelations: AnalysisReport['topCorrelations'];
   charts: AnalysisReport['charts'];
+  topProducts?: AnalysisReport['topProducts'];
 }
 
 export type EncodeSharedReportResult =
@@ -138,6 +139,7 @@ export function buildSharedReportPayload(report: AnalysisReport): SharedReportPa
     insights: report.insights,
     anomalyAlerts: report.anomalyAlerts,
     topCorrelations: report.topCorrelations,
+    ...(report.topProducts ? { topProducts: report.topProducts } : {}),
     charts: report.charts,
   };
 }
@@ -338,6 +340,7 @@ export async function decodeSharedReport(hashOrUrl: string): Promise<DecodeShare
     anomalyAlerts: parsed.anomalyAlerts,
     topCorrelations: parsed.topCorrelations,
     charts: parsed.charts,
+    topProducts: parsed.topProducts ?? null,
   };
 
   return {

@@ -170,6 +170,34 @@ export interface HealthScore {
   floorApplied: boolean;
 }
 
+export interface TopProductItem {
+  /** Group name (product, restaurant, category…). */
+  name: string;
+  /** Money sum for the group, or row count when there is no money column. */
+  value: number;
+  /** Rows in this group. */
+  count: number;
+  /** Share of the metric total, in percent. */
+  sharePct: number;
+}
+
+export interface TopProductsRanking {
+  /** e.g. "Top Products", "Top Restaurants", "Top Categories". */
+  title: string;
+  /** Label of the grouped column, e.g. "Product". */
+  columnLabel: string;
+  /** Label of the ranked metric, e.g. "Total Price (₹)" or "Orders". */
+  metricLabel: string;
+  /** True when value is money; false when it is a row count. */
+  isCurrency: boolean;
+  /** Grand total of the metric across all groups. */
+  total: number;
+  /** How many distinct groups exist (items shows at most 10). */
+  groupCount: number;
+  /** Top 10 groups, highest first. */
+  items: TopProductItem[];
+}
+
 export interface PeriodComparison {
   metricLabel: string;
   dateColumnLabel: string;
@@ -354,6 +382,8 @@ export interface AnalysisReport {
   anomalyAlerts: AnomalyAlert[];
   topCorrelations: CorrelationPair[];
   charts: ChartSpec[];
+  /** Ranked top-10 products/restaurants/categories, or null when no product-like column exists. */
+  topProducts: TopProductsRanking | null;
 }
 
 export interface UserProfile {

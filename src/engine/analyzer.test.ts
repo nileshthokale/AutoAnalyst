@@ -703,6 +703,46 @@ test('Two-Layer Row Policy — DESKTOP 100,000 rows: exact 1,000,000 total, full
   assert.equal(ecom.health.floorApplied, false);
 });
 
+test('Top Products ranking — E-Commerce ranks real products by money, Food ranks restaurants, Banking has none', () => {
+  const ecom = runAutoAnalysis(buildEcommerceSample());
+  const tp = ecom.topProducts;
+  assert.ok(tp, 'E-Commerce must have a Top Products ranking');
+  assert.equal(tp.title, 'Top Products');
+  assert.equal(tp.columnLabel, 'Product');
+  assert.equal(tp.metricLabel, 'Price (₹)');
+  assert.equal(tp.isCurrency, true);
+  assert.equal(tp.total, 3538823);
+  assert.equal(tp.items[0].name, 'Pavilion 15 Laptop');
+  assert.ok(tp.items[0].value > 1900000 && tp.items[0].value < 2000000, 'Top product value must be ~₹19.4 L');
+  assert.ok(Math.abs(tp.items[0].sharePct - 55) < 1, 'Top product share must be ~55%');
+  assert.equal(tp.items[0].count, 29);
+  assert.ok(tp.items.length >= 5 && tp.items.length <= 10, 'Ranking shows 5–10 items');
+  assert.ok(tp.items.every((it, i, arr) => i === 0 || arr[i - 1].value >= it.value), 'Items must be highest-first');
+  const shares = tp.items.reduce((s, it) => s + it.sharePct, 0);
+  assert.ok(shares <= 100 && shares > 50, 'Shown shares must sum below 100%');
+
+  const food = runAutoAnalysis(buildFoodDeliverySample());
+  assert.ok(food.topProducts, 'Food Delivery must rank restaurants');
+  assert.equal(food.topProducts.title, 'Top Restaurants');
+  assert.equal(food.topProducts.metricLabel, 'Order Value (₹)');
+  assert.equal(food.topProducts.total, 153286);
+
+  const bank = runAutoAnalysis(buildBankingSample());
+  assert.equal(bank.topProducts, null, 'Banking has no product-like column, so no ranking');
+});
+
+test('Top Products ranking — count fallback when the file has no money column', () => {
+  const csv = `Date,Product,City\n2026-01-05,Pen,Mumbai\n2026-01-06,Pencil,Delhi\n2026-01-07,Pen,Mumbai\n2026-01-08,Eraser,Pune\n2026-01-09,Pen,Delhi\n2026-01-10,Pencil,Mumbai\n2026-01-11,Pen,Pune\n2026-01-12,Eraser,Mumbai\n2026-01-13,Pen,Delhi\n2026-01-14,Pencil,Pune\n2026-01-15,Pen,Mumbai\n2026-01-16,Pen,Delhi`;
+  const r = runAutoAnalysis(parseCsvText(csv, 'counts.csv'));
+  const tp = r.topProducts;
+  assert.ok(tp, 'Count fallback must still rank products');
+  assert.equal(tp.isCurrency, false);
+  assert.equal(tp.items[0].name, 'Pen');
+  assert.equal(tp.items[0].value, 7);
+  assert.equal(tp.total, 12);
+  assert.ok(Math.abs(tp.items[0].sharePct - 58.3) < 0.5, 'Pen share must be 7/12');
+});
+
 test('Health breakdown — clean file scores 100 with zero deductions, wrecked file hits the 18 floor', () => {
   const clean = runAutoAnalysis(
     parseCsvText('Date,Product,Amount\n2026-01-05,Pen,100\n2026-01-06,Pencil,120\n2026-01-07,Pen,110\n2026-01-08,Eraser,90\n2026-01-09,Pencil,130\n2026-01-10,Pen,105\n2026-01-11,Eraser,95\n2026-01-12,Pencil,125\n2026-01-13,Pen,115\n2026-01-14,Eraser,85', 'clean.csv')

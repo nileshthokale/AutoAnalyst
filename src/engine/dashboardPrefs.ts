@@ -11,7 +11,8 @@ export type DashboardSectionKey =
   | 'correlations'
   | 'health'
   | 'columnExplorer'
-  | 'dataPreview';
+  | 'dataPreview'
+  | 'topProducts';
 
 export type DashboardSectionVisibility = Record<DashboardSectionKey, boolean>;
 
@@ -66,6 +67,7 @@ export const DASHBOARD_SECTION_ITEMS: {
   { key: 'health', label: 'Data Health & Cleaning Summary' },
   { key: 'columnExplorer', label: 'Column Explorer' },
   { key: 'dataPreview', label: 'Data Preview' },
+  { key: 'topProducts', label: 'Top Products' },
 ];
 
 export const DEFAULT_SECTION_VISIBILITY: DashboardSectionVisibility = {
@@ -77,6 +79,7 @@ export const DEFAULT_SECTION_VISIBILITY: DashboardSectionVisibility = {
   health: true,
   columnExplorer: true,
   dataPreview: true,
+  topProducts: true,
 };
 
 export const DEFAULT_DASHBOARD_PREFERENCES: DashboardPreferences = {

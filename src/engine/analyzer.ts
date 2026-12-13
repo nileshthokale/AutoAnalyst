@@ -40,6 +40,7 @@ import type {
   HealthIssue,
   HealthScore,
   HealthScoreBreakdownItem,
+  TopProductsRanking,
   IndustryType,
   KeyInsight,
   ManagerQuestion,
@@ -837,6 +838,89 @@ function splitNamedAndUnspecified(groups: GroupStatRow[]): {
   const named = groups.filter((g) => !g.isUnspecified);
   const unspecified = groups.find((g) => g.isUnspecified) ?? null;
   return { named, unspecified };
+}
+
+const TOP_PRODUCT_PRIMARY_PATTERN = /product|item|dish|menu|sku|service|restaurant/i;
+const TOP_PRODUCT_FALLBACK_PATTERN = /category|brand|cuisine/i;
+
+function pluralizeTopLabel(label: string): string {
+  const key = label.trim().toLowerCase();
+  if (key === 'category') return 'Categories';
+  if (key === 'dish') return 'Dishes';
+  if (key === 'sku') return 'SKUs';
+  if (key === 'menu') return 'Menu Items';
+  return `${label.trim()}s`;
+}
+
+/**
+ * Ranked top-10 products (or restaurants / categories / brands) by money total,
+ * falling back to row count when the file has no money column. Returns null when
+ * the file has no product-like column or fewer than 2 distinct groups — the
+ * section simply stays hidden instead of showing a meaningless one-row list.
+ */
+function computeTopProducts(
+  rows: CleanedRow[],
+  profiles: ColumnProfile[],
+  moneyMeasure: ColumnProfile | null,
+  entityNoun: string
+): TopProductsRanking | null {
+  const activeCols = profiles.filter((c) => !c.skipped && c.type === 'Nominal');
+  const productCol =
+    activeCols.find((c) => TOP_PRODUCT_PRIMARY_PATTERN.test(c.name)) ??
+    activeCols.find((c) => TOP_PRODUCT_FALLBACK_PATTERN.test(c.name));
+  if (!productCol) return null;
+
+  const title = `Top ${pluralizeTopLabel(productCol.label)}`;
+
+  if (moneyMeasure) {
+    const { named, unspecified } = splitNamedAndUnspecified(
+      buildGroupStats(rows, productCol, moneyMeasure)
+    );
+    if (named.length < 2) return null;
+    const total = [...named, ...(unspecified ? [unspecified] : [])].reduce((s, g) => s + g.sum, 0);
+    if (total <= 0) return null;
+    return {
+      title,
+      columnLabel: productCol.label,
+      metricLabel: moneyMeasure.label,
+      isCurrency: true,
+      total,
+      groupCount: named.length,
+      items: named.slice(0, 10).map((g) => ({
+        name: g.group,
+        value: g.sum,
+        count: g.count,
+        sharePct: Math.round(g.sharePct * 10) / 10,
+      })),
+    };
+  }
+
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const raw = row[productCol.name];
+    const trimmed = raw === null || raw === undefined ? '' : String(raw).trim();
+    if (trimmed === '') continue;
+    counts.set(trimmed, (counts.get(trimmed) ?? 0) + 1);
+  }
+  const ranked = Array.from(counts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count);
+  if (ranked.length < 2) return null;
+  const total = ranked.reduce((s, r) => s + r.count, 0);
+  return {
+    title,
+    columnLabel: productCol.label,
+    metricLabel: entityNoun.charAt(0).toUpperCase() + entityNoun.slice(1),
+    isCurrency: false,
+    total,
+    groupCount: ranked.length,
+    items: ranked.slice(0, 10).map((r) => ({
+      name: r.name,
+      value: r.count,
+      count: r.count,
+      sharePct: Math.round((r.count / total) * 1000) / 10,
+    })),
+  };
 }
 
 function unspecifiedShareNote(
@@ -2223,7 +2307,8 @@ function assembleReportFromParts(
   managerQuestions: ManagerQuestion[],
   insights: KeyInsight[],
   charts: ChartSpec[],
-  topCorrelations: CorrelationPair[]
+  topCorrelations: CorrelationPair[],
+  topProducts: TopProductsRanking | null
 ): AnalysisReport {
   // Append outlier & skipped column notes to Cleaning Log
   const cleaningLog = [...cleaning.cleaningLog];
@@ -2365,6 +2450,7 @@ function assembleReportFromParts(
     anomalyAlerts,
     topCorrelations,
     charts,
+    topProducts,
   };
 }
 
@@ -2444,6 +2530,7 @@ function finalizeAnalysisSync(
     cleaning.detailSampling
   );
   const topCorrelations = buildTopCorrelations(cleaning.cleanedRows, profiles, entityNoun);
+  const topProducts = computeTopProducts(cleaning.cleanedRows, profiles, moneyMeasure, entityNoun);
 
   return assembleReportFromParts(
     cleaning,
@@ -2462,7 +2549,8 @@ function finalizeAnalysisSync(
     managerQuestions,
     insights,
     charts,
-    topCorrelations
+    topCorrelations,
+    topProducts
   );
 }
 
@@ -2562,6 +2650,7 @@ async function finalizeAnalysisAsync(
     cleaning.detailSampling
   );
   const topCorrelations = buildTopCorrelations(cleaning.cleanedRows, profiles, entityNoun);
+  const topProducts = computeTopProducts(cleaning.cleanedRows, profiles, moneyMeasure, entityNoun);
 
   onProgress?.({
     stageIndex: 5,
@@ -2589,7 +2678,8 @@ async function finalizeAnalysisAsync(
     managerQuestions,
     insights,
     charts,
-    topCorrelations
+    topCorrelations,
+    topProducts
   );
 }
 
