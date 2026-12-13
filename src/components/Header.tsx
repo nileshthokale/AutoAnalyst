@@ -37,6 +37,15 @@ const NAV_ITEMS: { id: NavTarget; label: string }[] = [
   { id: 'how-it-works', label: 'How It Works' },
 ];
 
+/** Mobile menu shows the same items plus Guides and Free tools, which the
+ *  desktop centre pill has no room for. Stagger animation is index-based,
+ *  so adding items here keeps the 65ms/item stagger working. */
+const MOBILE_NAV_ITEMS: { id: NavTarget; label: string }[] = [
+  ...NAV_ITEMS,
+  { id: 'guides', label: 'Guides' },
+  { id: 'tools', label: 'Free tools' },
+];
+
 /**
  * Floating translucent pill navigation modelled on matteosrr.webflow.io:
  * - Desktop (>=md): Left wordmark pill, Centre links pill, Right theme + user pill + primary action pill
@@ -296,9 +305,41 @@ export const Header = memo(function Header({
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="nav-pill-glass rounded-full h-11 px-3.5 md:px-3 lg:px-3.5 xl:px-4 text-xs tracking-[0.03em] hover:opacity-80 whitespace-nowrap shrink-0 cursor-pointer"
+            className="nav-pill-glass rounded-full w-11 h-11 inline-flex items-center justify-center text-[var(--pill-fg)] hover:opacity-80 shrink-0 cursor-pointer"
           >
-            {theme === 'dark' ? 'Light' : 'Dark'}
+            <span className="theme-toggle-icon" aria-hidden="true">
+              <svg
+                className="theme-toggle-glyph theme-toggle-moon"
+                data-active={theme === 'light'}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+              <svg
+                className="theme-toggle-glyph theme-toggle-sun"
+                data-active={theme === 'dark'}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              </svg>
+            </span>
           </button>
 
           <button
@@ -333,10 +374,11 @@ export const Header = memo(function Header({
         <nav
           id="mobile-nav-menu"
           aria-label="Mobile navigation"
-          className="pointer-events-auto md:hidden mt-2.5 max-w-[1360px] mx-auto nav-pill-glass rounded-[20px] p-3"
+          data-state="open"
+          className="mobile-nav-panel pointer-events-auto md:hidden mt-2.5 max-w-[1360px] mx-auto nav-pill-glass rounded-[20px] p-3"
         >
           <div className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => {
+            {MOBILE_NAV_ITEMS.map((item, idx) => {
               const isActive = activeNav === item.id;
               return (
                 <button
@@ -344,7 +386,7 @@ export const Header = memo(function Header({
                   type="button"
                   onClick={() => handleNavClick(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full min-h-[44px] h-11 px-4 rounded-[12px] text-left text-sm flex items-center justify-between transition-colors cursor-pointer ${
+                  className={`mobile-nav-item mobile-nav-delay-${idx} w-full min-h-[44px] h-11 px-4 rounded-[12px] text-left text-sm flex items-center justify-between transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[var(--pill-active-bg)] text-[var(--pill-fg)] font-medium'
                       : 'text-[var(--pill-fg)]/85 hover:bg-[var(--pill-active-bg)]'
