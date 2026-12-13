@@ -7,6 +7,7 @@ import {
 import type { AnalysisReport } from '../engine/types';
 import { AnimatedNumber } from './AnimatedNumber';
 import { HealthScoreSection } from './HealthScoreSection';
+import { TopProductsSection } from './TopProductsSection';
 import { InteractiveChartsSection } from './InteractiveChartsSection';
 import { KeyInsightsSection } from './KeyInsightsSection';
 import { ManagerQuestionsSection } from './ManagerQuestionsSection';
@@ -344,11 +345,20 @@ export const SharedReportPage = memo(function SharedReportPage({
         sectionNumber={hasSignals ? '04' : '03'}
       />
 
+      {/* Top Products ranking — results only, no raw rows */}
+      {report.topProducts && (
+        <TopProductsSection
+          report={report}
+          bandClass={hasSignals ? 'band-contrast' : 'band-primary'}
+          sectionNumber={hasSignals ? '05' : '04'}
+        />
+      )}
+
       {/* Health Score & Cleaning Summary */}
       <HealthScoreSection
         report={report}
-        bandClass={hasSignals ? 'band-contrast' : 'band-primary'}
-        sectionNumber={hasSignals ? '05' : '04'}
+        bandClass={hasSignals ? 'band-primary' : 'band-contrast'}
+        sectionNumber={hasSignals ? '06' : '05'}
       />
 
       {/* Explicit raw-data-excluded notice in place of Column Explorer, Data Preview & Downloads */}
