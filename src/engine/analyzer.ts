@@ -39,6 +39,7 @@ import type {
   DetailSamplingInfo,
   HealthIssue,
   HealthScore,
+  HealthScoreBreakdownItem,
   IndustryType,
   KeyInsight,
   ManagerQuestion,
@@ -458,10 +459,61 @@ function computeHealthScore(
   const outlierPenalty = Math.min(10, (outlierTotal / Math.max(1, cleaning.cleanedRows.length)) * 120);
   const skippedPenalty = Math.min(12, skippedCount * 4);
 
+  const rawScore = 100 - missingPenalty - dupPenalty - brokenPenalty - outlierPenalty - skippedPenalty;
+  const floorApplied = rawScore < 18;
   const score = Math.max(
     18,
-    Math.min(100, Math.round(100 - missingPenalty - dupPenalty - brokenPenalty - outlierPenalty - skippedPenalty))
+    Math.min(100, Math.round(rawScore))
   );
+
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const breakdown: HealthScoreBreakdownItem[] = [
+    {
+      key: 'missing',
+      label: 'Blank cells',
+      penalty: round1(missingPenalty),
+      detail:
+        cleaning.missingCellsTotal > 0
+          ? `${formatIndianNumber(cleaning.missingCellsTotal)} blank cells — ${formatPercent(missingPct)} of all cells`
+          : 'No blank cells in the file',
+    },
+    {
+      key: 'duplicates',
+      label: 'Duplicate rows',
+      penalty: round1(dupPenalty),
+      detail:
+        cleaning.duplicateRowsRemoved > 0
+          ? `${formatIndianNumber(cleaning.duplicateRowsRemoved)} duplicate rows removed — ${formatPercent(dupPct)} of all rows`
+          : 'No duplicate rows in the file',
+    },
+    {
+      key: 'broken',
+      label: 'Auto-fixed values',
+      penalty: round1(brokenPenalty),
+      detail:
+        cleaning.brokenValuesFixed > 0
+          ? `${formatIndianNumber(cleaning.brokenValuesFixed)} values auto-fixed — ${formatPercent(brokenPct)} of all cells`
+          : 'No values needed auto-fixing',
+    },
+    {
+      key: 'outliers',
+      label: 'Unusual values',
+      penalty: round1(outlierPenalty),
+      detail:
+        outlierTotal > 0
+          ? `${formatIndianNumber(outlierTotal)} unusually high or low values in ${formatIndianNumber(cleaning.cleanedRows.length)} clean rows`
+          : 'No unusually high or low values spotted',
+    },
+    {
+      key: 'skipped',
+      label: 'Skipped columns',
+      penalty: round1(skippedPenalty),
+      detail:
+        skippedCount > 0
+          ? `${skippedCount} unclear ${skippedCount === 1 ? 'column was' : 'columns were'} skipped (low confidence)`
+          : 'Every column was clear enough to use',
+    },
+  ];
 
   const label: HealthScore['label'] =
     score >= 85 ? 'Excellent' : score >= 70 ? 'Good' : score >= 50 ? 'Fair' : 'Needs Attention';
@@ -543,6 +595,8 @@ function computeHealthScore(
     brokenValuesFixed: cleaning.brokenValuesFixed,
     outlierValuesFlagged: outlierTotal,
     issues: issues.slice(0, 4),
+    breakdown,
+    floorApplied,
   };
 }
 

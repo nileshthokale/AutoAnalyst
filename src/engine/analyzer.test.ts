@@ -682,6 +682,47 @@ test('Two-Layer Row Policy — DESKTOP 100,000 rows: exact 1,000,000 total, full
   assert.equal(ecom.rowCountClean, 256);
   assert.equal(ecom.primaryMetric?.formattedValue, '₹35.4 L');
   assert.equal(ecom.health.score, 77);
+
+  // "Why is my score X?" breakdown: 5 rows, penalties add up to the score (within rounding)
+  const bd = ecom.health.breakdown;
+  assert.equal(bd.length, 5, 'Breakdown must have one row per penalty');
+  assert.deepEqual(
+    bd.map((b) => b.key),
+    ['missing', 'duplicates', 'broken', 'outliers', 'skipped']
+  );
+  assert.ok(bd.every((b) => b.penalty >= 0 && b.label.length > 0 && b.detail.length > 0));
+  const totalDeduction = bd.reduce((s, b) => s + b.penalty, 0);
+  assert.ok(
+    Math.abs(100 - totalDeduction - ecom.health.score) <= 1,
+    `Breakdown deductions (${totalDeduction}) must explain score 77, got ${100 - totalDeduction}`
+  );
+  // E-Commerce has 4 duplicate rows removed: the duplicates row must carry a real penalty
+  const dupRow = bd.find((b) => b.key === 'duplicates')!;
+  assert.ok(dupRow.penalty > 0, 'Duplicates row must penalise the 4 removed rows');
+  assert.ok(/4 duplicate/.test(dupRow.detail), 'Duplicates detail must name the real count');
+  assert.equal(ecom.health.floorApplied, false);
+});
+
+test('Health breakdown — clean file scores 100 with zero deductions, wrecked file hits the 18 floor', () => {
+  const clean = runAutoAnalysis(
+    parseCsvText('Date,Product,Amount\n2026-01-05,Pen,100\n2026-01-06,Pencil,120\n2026-01-07,Pen,110\n2026-01-08,Eraser,90\n2026-01-09,Pencil,130\n2026-01-10,Pen,105\n2026-01-11,Eraser,95\n2026-01-12,Pencil,125\n2026-01-13,Pen,115\n2026-01-14,Eraser,85', 'clean.csv')
+  );
+  assert.equal(clean.health.score, 100);
+  assert.ok(clean.health.breakdown.every((b) => b.penalty === 0));
+  assert.equal(clean.health.floorApplied, false);
+
+  // Every penalty maxed at once: blanks + duplicates + text money + extremes
+  // + 3 blank columns — raw score goes below 18, so the floor must apply
+  const wreckedLines = ['Date,Product,Amount,Price,Junk1,Junk2,Junk3'];
+  for (let i = 0; i < 100; i++) wreckedLines.push('2026-01-05,Pen,"₹1,200","₹500",,,');
+  for (let i = 0; i < 90; i++)
+    wreckedLines.push(`2026-01-${String((i % 28) + 1).padStart(2, '0')},Pen,"₹${1000 + i * 10}","₹500",,,`);
+  for (let i = 0; i < 10; i++)
+    wreckedLines.push(`2026-01-${String((i % 28) + 1).padStart(2, '0')},Pen,"₹9,99,999","₹500",,,`);
+  const wrecked = runAutoAnalysis(parseCsvText(wreckedLines.join('\n'), 'wrecked.csv'));
+  assert.equal(wrecked.health.score, 18);
+  assert.equal(wrecked.health.floorApplied, true);
+  assert.ok(wrecked.health.breakdown.some((b) => b.penalty > 0));
 });
 
 test('Two-Layer Row Policy — MOBILE 100,000 rows: exact 1,000,000 Layer 1 total + 30,000 spread sample across entire date range', () => {

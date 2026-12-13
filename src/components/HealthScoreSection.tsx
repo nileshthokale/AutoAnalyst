@@ -17,6 +17,10 @@ export const HealthScoreSection = memo(function HealthScoreSection({
 }: HealthScoreSectionProps) {
   const { health, cleaningLog, skippedColumns } = report;
   const [showLog, setShowLog] = useState(true);
+  const [showWhy, setShowWhy] = useState(false);
+  // Older stored/shared reports predate the breakdown; hide the panel for them.
+  const breakdown = health.breakdown ?? [];
+  const totalDeduction = Math.round(breakdown.reduce((s, b) => s + b.penalty, 0) * 10) / 10;
 
   // Semicircular SVG gauge geometry
   const radius = 80;
@@ -108,6 +112,71 @@ export const HealthScoreSection = memo(function HealthScoreSection({
                 </div>
               ))}
             </dl>
+
+            {/* Why is my score X? — exact deduction breakdown */}
+            {breakdown.length > 0 && (
+              <div className="mt-6 border-t border-[var(--line-hairline)] pt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowWhy((v) => !v)}
+                  aria-expanded={showWhy}
+                  className="w-full min-h-[44px] flex items-center justify-between gap-4 text-left cursor-pointer group"
+                >
+                  <span className="text-base font-light text-[var(--band-fg)]">
+                    Why is my score {health.score}?
+                  </span>
+                  <span className="inline-flex items-center gap-2.5 text-xs tracking-[0.04em] text-[var(--band-fg)] shrink-0">
+                    <span>{showWhy ? 'Hide breakdown' : 'Show breakdown'}</span>
+                    <PlusToggleIcon isOpen={showWhy} />
+                  </span>
+                </button>
+
+                <AccordionPanel isOpen={showWhy}>
+                  <div className="mt-4 meta-table">
+                    <div className="meta-row py-3 flex items-baseline justify-between gap-4">
+                      <span className="meta-key shrink-0">Starting score</span>
+                      <span className="text-sm text-[var(--band-fg)] tabular-nums">100</span>
+                    </div>
+                    {breakdown.map((item) => (
+                      <div
+                        key={item.key}
+                        className="meta-row py-3 flex flex-col gap-1"
+                      >
+                        <div className="flex items-baseline justify-between gap-4">
+                          <span className="text-sm text-[var(--band-fg)]">{item.label}</span>
+                          <span className="text-sm text-[var(--band-fg)] tabular-nums shrink-0">
+                            {item.penalty > 0 ? `−${item.penalty}` : '−0'}
+                          </span>
+                        </div>
+                        <span className="text-xs text-[var(--band-secondary)] leading-relaxed">
+                          {item.detail}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="meta-row py-3 flex items-baseline justify-between gap-4">
+                      <span className="meta-key shrink-0">Total deductions</span>
+                      <span className="text-sm text-[var(--band-fg)] tabular-nums">
+                        −{totalDeduction}
+                      </span>
+                    </div>
+                    <div className="meta-row py-3 flex items-baseline justify-between gap-4">
+                      <span className="meta-key shrink-0">Final score</span>
+                      <span className="text-sm text-[var(--band-fg)] tabular-nums">
+                        {health.score}/100
+                      </span>
+                    </div>
+                    <p className="pt-3 text-xs text-[var(--band-secondary)] leading-relaxed">
+                      The score starts at 100. Each row above is what that check cost —
+                      the final score is 100 minus these deductions, rounded to a whole
+                      number, and never below 18.
+                      {health.floorApplied
+                        ? ' The 18-point floor applied here: the raw total was lower.'
+                        : ''}
+                    </p>
+                  </div>
+                </AccordionPanel>
+              </div>
+            )}
           </ScrollReveal>
 
           {/* Right: Top quality checks in plain words */}

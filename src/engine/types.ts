@@ -147,6 +147,15 @@ export interface HealthIssue {
   detail: string;
 }
 
+export interface HealthScoreBreakdownItem {
+  key: 'missing' | 'duplicates' | 'broken' | 'outliers' | 'skipped';
+  label: string;
+  /** Points deducted (0–35), rounded to 1 decimal. */
+  penalty: number;
+  /** Plain-words explanation built from the file's real numbers. */
+  detail: string;
+}
+
 export interface HealthScore {
   score: number; // 0-100
   label: 'Excellent' | 'Good' | 'Fair' | 'Needs Attention';
@@ -155,6 +164,10 @@ export interface HealthScore {
   brokenValuesFixed: number;
   outlierValuesFlagged: number;
   issues: HealthIssue[];
+  /** One row per penalty in the score formula; always 5 items when present. */
+  breakdown: HealthScoreBreakdownItem[];
+  /** True when the 18-point floor lifted the score above the raw total. */
+  floorApplied: boolean;
 }
 
 export interface PeriodComparison {
