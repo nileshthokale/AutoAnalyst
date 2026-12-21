@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildCustomHistogramChart,
+  buildPairedScatterChart,
   buildStandaloneBoxPlotChart,
+  buildStdDevSteps,
+  computeCorrelation,
   computeDescriptiveStatistics,
+  computeLinearRegression,
+  computeMeanMedianMode,
   extractNumericColumnsFromDataset,
+  formatCorrelationAsText,
   formatDescriptiveStatsAsText,
+  formatMeanMedianModeAsText,
+  formatRegressionAsText,
   formatStatNumber,
+  formatStdDevAsText,
   parseMiniToolInput,
 } from '../engine/miniTools';
 import type { MiniToolDataset } from '../engine/miniTools';
@@ -248,6 +257,214 @@ const TOOL_CONFIGS: Record<MiniToolId, ToolConfig> = {
       blurb: 'See how summary metrics, distributions, and hypothesis checks fit into everyday analysis.',
     },
   },
+  'correlation-coefficient-calculator': {
+    id: 'correlation-coefficient-calculator',
+    navLabel: 'Correlation Calculator',
+    kicker: 'Free Tool · Pearson Correlation',
+    h1Lines: ['Correlation Coefficient', 'Calculator — Pearson r Online'],
+    intro:
+      'Paste two columns of numbers — or upload a CSV/Excel file — and get the Pearson correlation coefficient (r), R², a plain-English strength verdict, and a scatter plot instantly. No sign-up, no formulas, computed privately in your browser.',
+    exampleLabel: 'Study hours vs marks',
+    exampleText:
+      'Study Hours\tMarks\n2\t55\n3\t62\n4\t68\n5\t74\n6\t79\n7\t85\n8\t90\n9\t94',
+    steps: [
+      {
+        num: '01',
+        title: 'Paste two columns or upload a file',
+        body: 'Copy two numeric columns from Excel or Google Sheets (with headers), or upload a CSV/Excel file. Rows are paired in order.',
+      },
+      {
+        num: '02',
+        title: 'Pick your X and Y columns',
+        body: 'Choose which column is X and which is Y. The correlation, verdict, and scatter plot update live as you switch.',
+      },
+      {
+        num: '03',
+        title: 'Read r and the verdict',
+        body: 'r near +1 or −1 means a strong straight-line relationship; r near 0 means almost none. Copy the results in one click.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'What does the correlation coefficient (r) mean?',
+        answer:
+          'Pearson r measures how closely two columns follow a straight line, from −1 to +1. +1 is a perfect upward line, −1 is a perfect downward line, and 0 means no straight-line relationship. As a rule of thumb, |r| above 0.7 is strong, 0.5–0.7 is moderate, and below 0.3 is weak.',
+      },
+      {
+        question: 'What is R² and how is it different from r?',
+        answer:
+          'R² is r squared. It tells you the share of variation in Y that the straight-line relationship with X explains. For example, r = 0.9 gives R² = 0.81, meaning about 81% of the variation in Y moves with X.',
+      },
+      {
+        question: 'Does a high correlation prove cause and effect?',
+        answer:
+          'No. Two columns can move together because of a third factor, coincidence in a small sample, or reverse causation. Correlation tells you where to look closer — it does not prove that changing X will change Y.',
+      },
+      {
+        question: 'Is my data uploaded to a server?',
+        answer:
+          'No. The correlation, scatter plot, and every number on this page are computed locally inside your browser tab. Nothing is uploaded or stored.',
+      },
+    ],
+    relatedGuide: {
+      slug: 'what-is-exploratory-data-analysis',
+      title: "What Is Exploratory Data Analysis (EDA)? A Beginner's Guide",
+      blurb: 'See how relationships between columns fit into a complete EDA workflow.',
+    },
+  },
+  'linear-regression-calculator': {
+    id: 'linear-regression-calculator',
+    navLabel: 'Regression Calculator',
+    kicker: 'Free Tool · Linear Regression',
+    h1Lines: ['Linear Regression', 'Calculator — Equation & R²'],
+    intro:
+      'Fit a straight line through two columns of data and get the regression equation (ŷ = a + bx), slope, intercept, R², a scatter plot with trend line, and a prediction box — free, no sign-up, computed in your browser.',
+    exampleLabel: 'Ad spend vs sales (₹ thousand)',
+    exampleText:
+      'Ad Spend\tSales\n10\t42\n15\t55\n20\t61\n25\t74\n30\t82\n35\t95\n40\t104',
+    steps: [
+      {
+        num: '01',
+        title: 'Paste X and Y columns',
+        body: 'Copy two numeric columns from Excel or Google Sheets, or upload a CSV/Excel file. X is the input, Y is what you want to predict.',
+      },
+      {
+        num: '02',
+        title: 'Read the equation and R²',
+        body: 'The slope tells you how much Y changes per 1-unit increase in X. R² tells you how much of Y the line explains.',
+      },
+      {
+        num: '03',
+        title: 'Predict a new value',
+        body: 'Type any X value into the prediction box to see the estimated Y from your line, then copy the full results.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'What do slope and intercept mean in plain words?',
+        answer:
+          'The slope is how much Y changes, on average, when X increases by 1. The intercept is the predicted Y when X is 0 — useful for the equation, even if X = 0 never happens in real life.',
+      },
+      {
+        question: 'How do I know if my regression line is trustworthy?',
+        answer:
+          'Look at R² and the scatter plot together. R² near 1 with points hugging the line means strong predictions inside your data range. Low R² or a curved pattern means a straight line is the wrong model. Avoid predicting far outside the X range you fitted.',
+      },
+      {
+        question: 'Is linear regression the same as correlation?',
+        answer:
+          'They are related but different. Correlation (r) measures how tightly two columns follow a line. Regression gives you the actual line — an equation you can use to predict Y from a new X value.',
+      },
+      {
+        question: 'Is my data uploaded to a server?',
+        answer:
+          'No. The regression line, R², scatter plot, and predictions are all computed locally inside your browser tab.',
+      },
+    ],
+    relatedGuide: {
+      slug: 'how-to-analyze-csv-file-online',
+      title: 'How to Analyze a CSV File Online (Free, No Coding)',
+      blurb: 'Learn the complete 5-step process to clean, chart, and report on a full spreadsheet.',
+    },
+  },
+  'mean-median-mode-calculator': {
+    id: 'mean-median-mode-calculator',
+    navLabel: 'Mean Median Mode',
+    kicker: 'Free Tool · Averages',
+    h1Lines: ['Mean Median Mode', 'Calculator — With Working'],
+    intro:
+      'Find the mean (average), median (middle value), and mode (most frequent value) of any list of numbers, with the sorted list and step-by-step working shown. Paste numbers, a spreadsheet column, or ₹ amounts — free, no sign-up.',
+    exampleLabel: '10 exam marks',
+    exampleText: '72, 85, 90, 85, 78, 92, 85, 88, 76, 95',
+    steps: [
+      {
+        num: '01',
+        title: 'Enter your numbers',
+        body: 'Type comma-separated numbers, paste a column from Excel or Google Sheets, or upload a CSV/Excel file.',
+      },
+      {
+        num: '02',
+        title: 'See all three averages',
+        body: 'Mean, median, and mode update instantly, with the sorted list so you can see exactly where the middle value sits.',
+      },
+      {
+        num: '03',
+        title: 'Copy the working',
+        body: 'Copy a clean summary — count, sum, mean, median, mode, range — for homework, reports, or messages.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'What is the difference between mean, median, and mode?',
+        answer:
+          'The mean is the arithmetic average (sum ÷ count). The median is the middle value after sorting. The mode is the value that appears most often. For skewed data like salaries, the median is usually the fairer "typical" value because a few huge numbers pull the mean up.',
+      },
+      {
+        question: 'What if no number repeats, or two numbers tie for mode?',
+        answer:
+          'If every value appears once, there is no mode and the calculator says so plainly. If two or more values tie for the highest frequency, all of them are listed as modes (bimodal or multimodal data).',
+      },
+      {
+        question: 'Can I paste ₹ amounts or a full spreadsheet table?',
+        answer:
+          'Yes. Currency symbols (₹, Rs., $), thousand commas, and trailing "/-" marks are stripped automatically, and multi-column tables let you pick any numeric column.',
+      },
+    ],
+    relatedGuide: {
+      slug: 'what-is-exploratory-data-analysis',
+      title: "What Is Exploratory Data Analysis (EDA)? A Beginner's Guide",
+      blurb: 'Understand how averages, spread, and outliers fit into a complete EDA workflow.',
+    },
+  },
+  'standard-deviation-calculator': {
+    id: 'standard-deviation-calculator',
+    navLabel: 'Std Dev Calculator',
+    kicker: 'Free Tool · Standard Deviation',
+    h1Lines: ['Standard Deviation', 'Calculator — With Steps'],
+    intro:
+      'Calculate sample and population standard deviation and variance with full step-by-step working — every value, its distance from the mean, and that distance squared. Paste numbers or upload a file; everything runs in your browser.',
+    exampleLabel: '5-number starter set',
+    exampleText: '2, 4, 6, 8, 10',
+    steps: [
+      {
+        num: '01',
+        title: 'Enter your numbers',
+        body: 'Type comma-separated numbers, paste a spreadsheet column, or upload a CSV/Excel file.',
+      },
+      {
+        num: '02',
+        title: 'Choose sample or population',
+        body: 'Use sample (n − 1) when your numbers are a sample of a bigger group — Excel STDEV.S. Use population (n) when you have every value — Excel STDEV.P.',
+      },
+      {
+        num: '03',
+        title: 'Check the working table',
+        body: 'See each value, its deviation from the mean, and the squared deviation, then copy the final result.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'Sample or population standard deviation — which one do I need?',
+        answer:
+          'If your numbers are the complete group (all students in one class, all 12 months of sales), use population SD (divide by n). If they are a sample used to estimate a bigger group (survey responses, quality checks), use sample SD (divide by n − 1). This matches Excel STDEV.P vs STDEV.S.',
+      },
+      {
+        question: 'What does standard deviation tell me in plain words?',
+        answer:
+          'It is the typical distance of your values from the mean, in the same units as your data. Small SD means values cluster tightly around the average; large SD means they are spread out. For 2, 4, 6, 8, 10 the mean is 6 and sample SD is about 3.16.',
+      },
+      {
+        question: 'How is variance related to standard deviation?',
+        answer:
+          'Variance is standard deviation squared. It is used in formulas because squared units are easier to work with mathematically, but standard deviation is easier to interpret because it is back in your original units.',
+      },
+    ],
+    relatedGuide: {
+      slug: 'how-to-clean-messy-excel-data',
+      title: 'How to Clean Messy Excel Data: Duplicates, Blanks, ₹ Amounts & Dates',
+      blurb: 'See how spread, outliers, and messy values affect real Excel spreadsheets.',
+    },
+  },
 };
 
 const ALL_TOOLS: MiniToolId[] = [
@@ -255,6 +472,10 @@ const ALL_TOOLS: MiniToolId[] = [
   'box-plot-maker',
   'descriptive-statistics-calculator',
   'statistical-test-calculator',
+  'correlation-coefficient-calculator',
+  'linear-regression-calculator',
+  'mean-median-mode-calculator',
+  'standard-deviation-calculator',
 ];
 
 export function MiniToolsPage({
@@ -271,6 +492,9 @@ export function MiniToolsPage({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [selectedColName, setSelectedColName] = useState<string>('');
   const [binCount, setBinCount] = useState<number>(6);
+  const [selectedYColName, setSelectedYColName] = useState<string>('');
+  const [sdMode, setSdMode] = useState<'sample' | 'population'>('sample');
+  const [predictX, setPredictX] = useState<string>('');
   const [copiedState, setCopiedState] = useState<'idle' | 'copied'>('idle');
   const [openFaqIdx, setOpenFaqIdx] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -283,6 +507,9 @@ export function MiniToolsPage({
     setUploadError(null);
     setInputMode('paste');
     setSelectedColName('');
+    setSelectedYColName('');
+    setSdMode('sample');
+    setPredictX('');
     setBinCount(6);
     setCopiedState('idle');
     setOpenFaqIdx(0);
@@ -340,6 +567,105 @@ export function MiniToolsPage({
     }
   }, [toolId, activeCol]);
 
+  const isPairedTool =
+    toolId === 'correlation-coefficient-calculator' || toolId === 'linear-regression-calculator';
+
+  const yCol = useMemo(() => {
+    const cols = parsedResult.dataset?.numericColumns ?? [];
+    if (cols.length === 0) return null;
+    return (
+      cols.find((c) => c.name === selectedYColName) ??
+      cols.find((c) => c.name !== activeCol?.name) ??
+      cols[0]
+    );
+  }, [parsedResult.dataset, selectedYColName, activeCol]);
+
+  const pairedError =
+    isPairedTool && activeCol && yCol && activeCol.name === yCol.name
+      ? 'Pick two different numeric columns — X and Y cannot be the same column. Paste a two-column table or upload a file with at least two numeric columns.'
+      : null;
+
+  const correlation = useMemo(() => {
+    if (toolId !== 'correlation-coefficient-calculator' || !activeCol || !yCol || pairedError) {
+      return { result: null, error: pairedError };
+    }
+    try {
+      return {
+        result: computeCorrelation(activeCol.values, yCol.values, activeCol.label, yCol.label),
+        error: null,
+      };
+    } catch (err) {
+      return {
+        result: null,
+        error: err instanceof FriendlyFileError ? err.message : 'Could not calculate correlation for these columns.',
+      };
+    }
+  }, [toolId, activeCol, yCol, pairedError]);
+
+  const regression = useMemo(() => {
+    if (toolId !== 'linear-regression-calculator' || !activeCol || !yCol || pairedError) {
+      return { result: null, error: pairedError };
+    }
+    try {
+      return {
+        result: computeLinearRegression(activeCol.values, yCol.values, activeCol.label, yCol.label),
+        error: null,
+      };
+    } catch (err) {
+      return {
+        result: null,
+        error: err instanceof FriendlyFileError ? err.message : 'Could not fit a regression line for these columns.',
+      };
+    }
+  }, [toolId, activeCol, yCol, pairedError]);
+
+  const correlationChart = useMemo(() => {
+    if (!correlation.result || !activeCol || !yCol) return null;
+    return buildPairedScatterChart(activeCol, yCol, {
+      id: `mini-corr-${activeCol.name}-${yCol.name}`,
+      title: `${activeCol.label} vs ${yCol.label}`,
+      subtitle: `Pearson r = ${formatStatNumber(correlation.result.r, { maxDecimals: 3 })} — ${correlation.result.strength} ${correlation.result.direction} relationship`,
+      trendSlope: correlation.result.r,
+      basis: `Computed across ${correlation.result.pairs} paired values`,
+    });
+  }, [correlation.result, activeCol, yCol]);
+
+  const regressionChart = useMemo(() => {
+    if (!regression.result || !activeCol || !yCol) return null;
+    return buildPairedScatterChart(activeCol, yCol, {
+      id: `mini-reg-${activeCol.name}-${yCol.name}`,
+      title: `${activeCol.label} vs ${yCol.label}`,
+      subtitle: `Best-fit line: ${regression.result.equation} (R² = ${formatStatNumber(regression.result.rSquared, { maxDecimals: 3 })})`,
+      trendSlope: regression.result.r,
+      basis: `Computed across ${regression.result.pairs} paired values`,
+    });
+  }, [regression.result, activeCol, yCol]);
+
+  const meanMedianMode = useMemo(() => {
+    if (toolId !== 'mean-median-mode-calculator' || !activeCol) return null;
+    try {
+      return computeMeanMedianMode(activeCol.values);
+    } catch {
+      return null;
+    }
+  }, [toolId, activeCol]);
+
+  const stdDevSteps = useMemo(() => {
+    if (toolId !== 'standard-deviation-calculator' || !activeCol) return null;
+    try {
+      return buildStdDevSteps(activeCol.values);
+    } catch {
+      return null;
+    }
+  }, [toolId, activeCol]);
+
+  const predictedY = useMemo(() => {
+    if (!regression.result) return null;
+    const x = Number(predictX.replace(/,/g, ''));
+    if (predictX.trim() === '' || !Number.isFinite(x)) return null;
+    return regression.result.intercept + regression.result.slope * x;
+  }, [regression.result, predictX]);
+
   const handleFileUpload = async (file: File) => {
     setUploadError(null);
     try {
@@ -366,6 +692,10 @@ export function MiniToolsPage({
       isCurrency: activeCol.isCurrency,
       isPercentage: activeCol.isPercentage,
     });
+    await copyTextToClipboard(text);
+  };
+
+  const copyTextToClipboard = async (text: string) => {
     const fallbackCopy = () => {
       const ta = document.createElement('textarea');
       ta.value = text;
@@ -637,7 +967,9 @@ export function MiniToolsPage({
                       htmlFor="mini-tool-column-select"
                       className="block text-xs font-medium text-[var(--band-secondary)] mb-1.5"
                     >
-                      Numeric column ({parsedResult.dataset.numericColumns.length} detected)
+                      {isPairedTool
+                        ? `X column (${parsedResult.dataset.numericColumns.length} detected)`
+                        : `Numeric column (${parsedResult.dataset.numericColumns.length} detected)`}
                     </label>
                     <select
                       id="mini-tool-column-select"
@@ -652,6 +984,33 @@ export function MiniToolsPage({
                       ))}
                     </select>
                   </div>
+
+                  {/* Y Column Selector for paired tools */}
+                  {isPairedTool && (
+                    <div>
+                      <label
+                        htmlFor="mini-tool-y-column-select"
+                        className="block text-xs font-medium text-[var(--band-secondary)] mb-1.5"
+                      >
+                        Y column
+                      </label>
+                      <select
+                        id="mini-tool-y-column-select"
+                        value={yCol?.name ?? ''}
+                        onChange={(e) => setSelectedYColName(e.target.value)}
+                        className="w-full min-h-[44px] rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] px-3.5 text-sm text-[var(--band-fg)] focus:outline-none focus:border-[var(--band-fg)] cursor-pointer"
+                      >
+                        {parsedResult.dataset.numericColumns.map((col) => (
+                          <option key={col.name} value={col.name}>
+                            {col.label} ({col.values.length} values)
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1.5 text-xs text-[var(--band-muted)]">
+                        Rows are paired in order: row 1 of X with row 1 of Y, and so on.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Histogram-specific Bin Count Slider */}
                   {toolId === 'histogram-maker' && (
@@ -907,6 +1266,410 @@ export function MiniToolsPage({
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {/* 4. CORRELATION CALCULATOR OUTPUT */}
+              {toolId === 'correlation-coefficient-calculator' && activeCol && yCol && (
+                <div className="space-y-5">
+                  {correlation.error && (
+                    <div
+                      role="alert"
+                      className="rounded-[14px] border border-[#C26C95]/40 bg-[#C26C95]/10 px-4 py-3 text-xs sm:text-sm text-[var(--band-fg)]"
+                    >
+                      {correlation.error}
+                    </div>
+                  )}
+                  {correlation.result && (
+                    <>
+                      <div className="rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-7">
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--line-hairline)]">
+                          <div className="min-w-0">
+                            <p className="meta-key">
+                              Pearson Correlation · {activeCol.label} vs {yCol.label}
+                            </p>
+                            <h2 className="mt-1 font-serif-display text-2xl sm:text-3xl text-[var(--band-display)]">
+                              r ={' '}
+                              <span data-testid="corr-r">
+                                {formatStatNumber(correlation.result.r, { maxDecimals: 4 })}
+                              </span>
+                            </h2>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyTextToClipboard(
+                                formatCorrelationAsText(activeCol.label, yCol.label, correlation.result!)
+                              )
+                            }
+                            className="min-h-[42px] px-4 rounded-full nav-pill-solid text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                          >
+                            <span>{copiedState === 'copied' ? 'Copied ✓' : 'Copy results'}</span>
+                          </button>
+                        </div>
+                        <p className="mt-4 text-sm sm:text-base text-[var(--band-secondary)] leading-relaxed">
+                          {correlation.result.verdict}
+                        </p>
+                        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {[
+                            {
+                              label: 'R²',
+                              value: formatStatNumber(correlation.result.rSquared, { maxDecimals: 4 }),
+                            },
+                            { label: 'Paired values (n)', value: String(correlation.result.pairs) },
+                            {
+                              label: 'Strength',
+                              value: `${correlation.result.strength} ${correlation.result.direction}`,
+                            },
+                            {
+                              label: 'Covariance',
+                              value: formatStatNumber(correlation.result.covariance, { maxDecimals: 4 }),
+                            },
+                          ].map((stat) => (
+                            <div
+                              key={stat.label}
+                              className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5"
+                            >
+                              <div className="meta-key text-[10px]">{stat.label}</div>
+                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums truncate">
+                                {stat.value}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      {correlationChart && (
+                        <InteractiveChartCard chart={correlationChart} index={0} large />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* 5. LINEAR REGRESSION CALCULATOR OUTPUT */}
+              {toolId === 'linear-regression-calculator' && activeCol && yCol && (
+                <div className="space-y-5">
+                  {regression.error && (
+                    <div
+                      role="alert"
+                      className="rounded-[14px] border border-[#C26C95]/40 bg-[#C26C95]/10 px-4 py-3 text-xs sm:text-sm text-[var(--band-fg)]"
+                    >
+                      {regression.error}
+                    </div>
+                  )}
+                  {regression.result && (
+                    <>
+                      <div className="rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-7">
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--line-hairline)]">
+                          <div className="min-w-0">
+                            <p className="meta-key">
+                              Linear Regression · {yCol.label} from {activeCol.label}
+                            </p>
+                            <h2
+                              data-testid="reg-equation"
+                              className="mt-1 font-serif-display text-2xl sm:text-3xl text-[var(--band-display)]"
+                            >
+                              {regression.result.equation}
+                            </h2>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyTextToClipboard(
+                                formatRegressionAsText(activeCol.label, yCol.label, regression.result!)
+                              )
+                            }
+                            className="min-h-[42px] px-4 rounded-full nav-pill-solid text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                          >
+                            <span>{copiedState === 'copied' ? 'Copied ✓' : 'Copy results'}</span>
+                          </button>
+                        </div>
+                        <p className="mt-4 text-sm sm:text-base text-[var(--band-secondary)] leading-relaxed">
+                          {regression.result.verdict}
+                        </p>
+                        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {[
+                            {
+                              label: 'Slope',
+                              value: formatStatNumber(regression.result.slope, { maxDecimals: 4 }),
+                            },
+                            {
+                              label: 'Intercept',
+                              value: formatStatNumber(regression.result.intercept, { maxDecimals: 4 }),
+                            },
+                            {
+                              label: 'R²',
+                              value: formatStatNumber(regression.result.rSquared, { maxDecimals: 4 }),
+                            },
+                            { label: 'Paired values (n)', value: String(regression.result.pairs) },
+                          ].map((stat) => (
+                            <div
+                              key={stat.label}
+                              className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5"
+                            >
+                              <div className="meta-key text-[10px]">{stat.label}</div>
+                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums truncate">
+                                {stat.value}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-5 pt-4 border-t border-[var(--line-hairline)]">
+                          <label
+                            htmlFor="regression-predict-x"
+                            className="block text-xs font-medium text-[var(--band-secondary)] mb-1.5"
+                          >
+                            Predict {yCol.label} for a new {activeCol.label} value
+                          </label>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <input
+                              id="regression-predict-x"
+                              type="text"
+                              inputMode="decimal"
+                              value={predictX}
+                              onChange={(e) => setPredictX(e.target.value)}
+                              placeholder={`Enter ${activeCol.label}`}
+                              className="min-h-[44px] w-44 rounded-[12px] bg-[var(--band-bg)] border border-[var(--line-hairline)] px-3.5 text-sm text-[var(--band-fg)] placeholder:text-[var(--band-muted)] focus:outline-none focus:border-[var(--band-fg)]"
+                            />
+                            {predictedY !== null && (
+                              <p className="text-sm text-[var(--band-fg)]">
+                                Predicted {yCol.label}:{' '}
+                                <span data-testid="reg-prediction" className="font-medium tabular-nums">
+                                  {yCol.isCurrency ? '₹' : ''}
+                                  {formatStatNumber(predictedY, { maxDecimals: 2 })}
+                                  {yCol.isPercentage ? '%' : ''}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {regressionChart && (
+                        <InteractiveChartCard chart={regressionChart} index={0} large />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* 6. MEAN MEDIAN MODE CALCULATOR OUTPUT */}
+              {toolId === 'mean-median-mode-calculator' && meanMedianMode && activeCol && (
+                <div className="rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-7">
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--line-hairline)]">
+                    <div className="min-w-0">
+                      <p className="meta-key">Computed Averages · {activeCol.label}</p>
+                      <h2 className="mt-1 font-serif-display text-2xl sm:text-3xl text-[var(--band-display)]">
+                        Mean, Median &amp; Mode
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          formatMeanMedianModeAsText(activeCol.label, meanMedianMode, {
+                            isCurrency: activeCol.isCurrency,
+                            isPercentage: activeCol.isPercentage,
+                          })
+                        )
+                      }
+                      className="min-h-[42px] px-4 rounded-full nav-pill-solid text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>{copiedState === 'copied' ? 'Copied ✓' : 'Copy results'}</span>
+                    </button>
+                  </div>
+                  <div className="mt-5 grid grid-cols-3 gap-3">
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Mean</div>
+                      <div
+                        data-testid="mmm-mean"
+                        className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums"
+                      >
+                        {fmtVal(meanMedianMode.mean)}
+                      </div>
+                    </div>
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Median</div>
+                      <div
+                        data-testid="mmm-median"
+                        className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums"
+                      >
+                        {fmtVal(meanMedianMode.median)}
+                      </div>
+                    </div>
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Mode</div>
+                      <div
+                        data-testid="mmm-mode"
+                        className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums"
+                      >
+                        {meanMedianMode.mode.length === 0
+                          ? 'None'
+                          : meanMedianMode.mode.slice(0, 3).map((m) => fmtVal(m)).join(', ')}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-5 space-y-2.5 text-sm text-[var(--band-secondary)] leading-relaxed">
+                    <p>
+                      <span className="font-medium text-[var(--band-fg)]">Mean working:</span> sum{' '}
+                      {fmtVal(meanMedianMode.sum)} ÷ count {meanMedianMode.count} ={' '}
+                      {fmtVal(meanMedianMode.mean)}
+                    </p>
+                    <p>
+                      <span className="font-medium text-[var(--band-fg)]">Sorted values:</span>{' '}
+                      <span className="tabular-nums">
+                        {meanMedianMode.sorted.slice(0, 60).map((v) => fmtVal(v)).join(', ')}
+                        {meanMedianMode.sorted.length > 60
+                          ? ` … (+${meanMedianMode.sorted.length - 60} more)`
+                          : ''}
+                      </span>
+                    </p>
+                    <p>
+                      <span className="font-medium text-[var(--band-fg)]">Mode working:</span>{' '}
+                      {meanMedianMode.mode.length === 0
+                        ? 'every value appears exactly once, so there is no mode.'
+                        : `${meanMedianMode.mode.map((m) => fmtVal(m)).join(', ')} appears ${meanMedianMode.modeFrequency} times — more than any other value.`}
+                    </p>
+                    <p>
+                      <span className="font-medium text-[var(--band-fg)]">Range:</span>{' '}
+                      {fmtVal(meanMedianMode.max)} − {fmtVal(meanMedianMode.min)} ={' '}
+                      {fmtVal(meanMedianMode.range)}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* 7. STANDARD DEVIATION CALCULATOR OUTPUT */}
+              {toolId === 'standard-deviation-calculator' && stdDevSteps && activeCol && (
+                <div className="rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] p-5 sm:p-7">
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--line-hairline)]">
+                    <div className="min-w-0">
+                      <p className="meta-key">Computed Spread · {activeCol.label}</p>
+                      <h2 className="mt-1 font-serif-display text-2xl sm:text-3xl text-[var(--band-display)]">
+                        Standard Deviation
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          formatStdDevAsText(activeCol.label, stdDevSteps, sdMode, {
+                            isCurrency: activeCol.isCurrency,
+                            isPercentage: activeCol.isPercentage,
+                          })
+                        )
+                      }
+                      className="min-h-[42px] px-4 rounded-full nav-pill-solid text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>{copiedState === 'copied' ? 'Copied ✓' : 'Copy results'}</span>
+                    </button>
+                  </div>
+                  <div
+                    role="tablist"
+                    aria-label="Sample or population standard deviation"
+                    className="mt-5 inline-flex items-center p-1 rounded-full bg-[var(--band-bg)] border border-[var(--line-hairline)]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sdMode === 'sample'}
+                      onClick={() => setSdMode('sample')}
+                      className={`min-h-[38px] px-4 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        sdMode === 'sample'
+                          ? 'bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)]'
+                          : 'text-[var(--band-secondary)] hover:text-[var(--band-fg)]'
+                      }`}
+                    >
+                      Sample (n − 1)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sdMode === 'population'}
+                      onClick={() => setSdMode('population')}
+                      className={`min-h-[38px] px-4 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        sdMode === 'population'
+                          ? 'bg-[var(--band-inv-bg)] text-[var(--band-inv-fg)]'
+                          : 'text-[var(--band-secondary)] hover:text-[var(--band-fg)]'
+                      }`}
+                    >
+                      Population (n)
+                    </button>
+                  </div>
+                  <div className="mt-5 grid grid-cols-3 gap-3">
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Std Dev ({sdMode === 'sample' ? 's' : 'σ'})</div>
+                      <div
+                        data-testid="sd-value"
+                        className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums"
+                      >
+                        {formatStatNumber(
+                          sdMode === 'sample' ? stdDevSteps.sampleStdDev : stdDevSteps.populationStdDev,
+                          { maxDecimals: 4 }
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Variance</div>
+                      <div className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums">
+                        {formatStatNumber(
+                          sdMode === 'sample' ? stdDevSteps.sampleVariance : stdDevSteps.populationVariance,
+                          { maxDecimals: 4 }
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5 sm:p-4">
+                      <div className="meta-key text-[10px]">Mean</div>
+                      <div className="mt-1 text-xl sm:text-2xl font-light text-[var(--band-display)] tabular-nums">
+                        {fmtVal(stdDevSteps.mean)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-5 overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[var(--line-hairline)]">
+                          <th className="py-2.5 pr-4 text-xs font-medium uppercase tracking-[0.08em] text-[var(--band-muted)]">
+                            Value (x)
+                          </th>
+                          <th className="py-2.5 pr-4 text-right text-xs font-medium uppercase tracking-[0.08em] text-[var(--band-muted)]">
+                            x − mean
+                          </th>
+                          <th className="py-2.5 text-right text-xs font-medium uppercase tracking-[0.08em] text-[var(--band-muted)]">
+                            (x − mean)²
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--line-hairline)] text-sm">
+                        {stdDevSteps.rows.map((row, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2.5 pr-4 tabular-nums text-[var(--band-fg)]">
+                              {fmtVal(row.value)}
+                            </td>
+                            <td className="py-2.5 pr-4 text-right tabular-nums text-[var(--band-secondary)]">
+                              {formatStatNumber(row.deviation, { maxDecimals: 4 })}
+                            </td>
+                            <td className="py-2.5 text-right tabular-nums text-[var(--band-display)]">
+                              {formatStatNumber(row.squared, { maxDecimals: 4 })}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-4 text-sm text-[var(--band-secondary)] leading-relaxed">
+                    Sum of squared differences ={' '}
+                    {formatStatNumber(stdDevSteps.sumSqDiff, { maxDecimals: 4 })} · Variance ={' '}
+                    {formatStatNumber(stdDevSteps.sumSqDiff, { maxDecimals: 4 })} ÷{' '}
+                    {sdMode === 'sample' ? `${stdDevSteps.count} − 1` : stdDevSteps.count} ={' '}
+                    {formatStatNumber(
+                      sdMode === 'sample' ? stdDevSteps.sampleVariance : stdDevSteps.populationVariance,
+                      { maxDecimals: 4 }
+                    )}{' '}
+                    · SD = √variance
+                    {stdDevSteps.count > stdDevSteps.rows.length
+                      ? ` · Table shows first ${stdDevSteps.rows.length} of ${stdDevSteps.count} values; totals use all values.`
+                      : ''}
+                  </p>
                 </div>
               )}
             </div>

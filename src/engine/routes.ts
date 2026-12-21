@@ -2,7 +2,11 @@ export type MiniToolId =
   | 'histogram-maker'
   | 'box-plot-maker'
   | 'descriptive-statistics-calculator'
-  | 'statistical-test-calculator';
+  | 'statistical-test-calculator'
+  | 'correlation-coefficient-calculator'
+  | 'linear-regression-calculator'
+  | 'mean-median-mode-calculator'
+  | 'standard-deviation-calculator';
 
 export type GuideSlug =
   | 'how-to-analyze-csv-file-online'
@@ -92,6 +96,34 @@ export const MINI_TOOL_META: Record<MiniToolId, PageSeoMeta> = {
     canonicalPath: '/tools/statistical-test-calculator',
     ogType: 'website',
   },
+  'correlation-coefficient-calculator': {
+    title: 'Correlation Coefficient Calculator — Pearson r Online Free',
+    description:
+      'Free correlation coefficient calculator. Paste two columns to get Pearson r, R², strength verdict and a scatter plot instantly. No sign-up, runs in your browser.',
+    canonicalPath: '/tools/correlation-coefficient-calculator',
+    ogType: 'website',
+  },
+  'linear-regression-calculator': {
+    title: 'Linear Regression Calculator — Equation, Slope & R² Online',
+    description:
+      'Free linear regression calculator. Paste X and Y columns to get the regression equation, slope, intercept, R², scatter plot and predictions. No sign-up needed.',
+    canonicalPath: '/tools/linear-regression-calculator',
+    ogType: 'website',
+  },
+  'mean-median-mode-calculator': {
+    title: 'Mean Median Mode Calculator — Average Calculator Online Free',
+    description:
+      'Free mean, median and mode calculator with step-by-step working. Paste numbers or a spreadsheet column and get the average, middle value and most frequent value instantly.',
+    canonicalPath: '/tools/mean-median-mode-calculator',
+    ogType: 'website',
+  },
+  'standard-deviation-calculator': {
+    title: 'Standard Deviation Calculator — Sample & Population SD Online',
+    description:
+      'Free standard deviation calculator with step-by-step working. Paste numbers to get sample and population standard deviation and variance instantly. No sign-up, in your browser.',
+    canonicalPath: '/tools/standard-deviation-calculator',
+    ogType: 'website',
+  },
 };
 
 export const GUIDES_INDEX_META: PageSeoMeta = {
@@ -154,6 +186,18 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
   }
   if (norm === '/tools/statistical-test-calculator') {
     return { kind: 'tool', toolId: 'statistical-test-calculator' };
+  }
+  if (norm === '/tools/correlation-coefficient-calculator') {
+    return { kind: 'tool', toolId: 'correlation-coefficient-calculator' };
+  }
+  if (norm === '/tools/linear-regression-calculator') {
+    return { kind: 'tool', toolId: 'linear-regression-calculator' };
+  }
+  if (norm === '/tools/mean-median-mode-calculator') {
+    return { kind: 'tool', toolId: 'mean-median-mode-calculator' };
+  }
+  if (norm === '/tools/standard-deviation-calculator') {
+    return { kind: 'tool', toolId: 'standard-deviation-calculator' };
   }
   if (norm === '/guides') {
     return { kind: 'guides-index' };

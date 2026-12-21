@@ -557,3 +557,377 @@ export function buildStandaloneBoxPlotChart(col: MiniToolNumericColumn): Standal
     count: sorted.length,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Correlation coefficient + linear regression (paired columns)        */
+/* ------------------------------------------------------------------ */
+
+export interface CorrelationResult {
+  pairs: number;
+  r: number;
+  rSquared: number;
+  covariance: number; // Sample covariance (n - 1)
+  meanX: number;
+  meanY: number;
+  stdDevX: number; // Sample standard deviation (n - 1)
+  stdDevY: number;
+  strength: 'very strong' | 'strong' | 'moderate' | 'weak' | 'very weak';
+  direction: 'positive' | 'negative' | 'none';
+  verdict: string;
+}
+
+export interface LinearRegressionResult {
+  pairs: number;
+  slope: number;
+  intercept: number;
+  r: number;
+  rSquared: number;
+  meanX: number;
+  meanY: number;
+  equation: string;
+  verdict: string;
+}
+
+function pairValues(
+  xValues: number[],
+  yValues: number[],
+  xLabel: string,
+  yLabel: string
+): { xs: number[]; ys: number[] } {
+  const xs = xValues.filter((v) => Number.isFinite(v));
+  const ys = yValues.filter((v) => Number.isFinite(v));
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) {
+    throw new FriendlyFileError(
+      `At least 3 paired values are required. ${xLabel} has ${xs.length} values and ${yLabel} has ${ys.length} — paste a two-column table or upload a file with two numeric columns.`
+    );
+  }
+  return { xs: xs.slice(0, n), ys: ys.slice(0, n) };
+}
+
+function pairedSums(xs: number[], ys: number[]) {
+  const n = xs.length;
+  const meanX = xs.reduce((a, v) => a + v, 0) / n;
+  const meanY = ys.reduce((a, v) => a + v, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
+    sxy += dx * dy;
+    sxx += dx * dx;
+    syy += dy * dy;
+  }
+  return { n, meanX, meanY, sxy, sxx, syy };
+}
+
+function correlationStrength(absR: number): CorrelationResult['strength'] {
+  if (absR >= 0.9) return 'very strong';
+  if (absR >= 0.7) return 'strong';
+  if (absR >= 0.5) return 'moderate';
+  if (absR >= 0.3) return 'weak';
+  return 'very weak';
+}
+
+/**
+ * Pearson correlation coefficient between two paired numeric columns.
+ * Pairs are matched by row order; extra values in the longer column are ignored.
+ */
+export function computeCorrelation(
+  xValues: number[],
+  yValues: number[],
+  xLabel = 'X',
+  yLabel = 'Y'
+): CorrelationResult {
+  const { xs, ys } = pairValues(xValues, yValues, xLabel, yLabel);
+  const { n, meanX, meanY, sxy, sxx, syy } = pairedSums(xs, ys);
+  if (sxx === 0 || syy === 0) {
+    const constantLabel = sxx === 0 ? xLabel : yLabel;
+    throw new FriendlyFileError(
+      `${constantLabel} never changes (every value is the same), so correlation cannot be calculated. Pick a column whose values vary.`
+    );
+  }
+  const r = sxy / Math.sqrt(sxx * syy);
+  const strength = correlationStrength(Math.abs(r));
+  const direction: CorrelationResult['direction'] = r > 0.001 ? 'positive' : r < -0.001 ? 'negative' : 'none';
+  const verdict =
+    direction === 'none'
+      ? `There is almost no straight-line relationship between ${xLabel} and ${yLabel} (r = ${formatStatNumber(r, { maxDecimals: 3 })}). Knowing one tells you almost nothing about the other.`
+      : `There is a ${strength} ${direction} relationship between ${xLabel} and ${yLabel} (r = ${formatStatNumber(r, { maxDecimals: 3 })}): as ${xLabel} goes up, ${yLabel} tends to go ${direction === 'positive' ? 'up' : 'down'}. Correlation alone does not prove that one causes the other.`;
+  return {
+    pairs: n,
+    r,
+    rSquared: r * r,
+    covariance: sxy / (n - 1),
+    meanX,
+    meanY,
+    stdDevX: Math.sqrt(sxx / (n - 1)),
+    stdDevY: Math.sqrt(syy / (n - 1)),
+    strength,
+    direction,
+    verdict,
+  };
+}
+
+/**
+ * Ordinary least-squares linear regression of Y on X: ŷ = intercept + slope × x.
+ */
+export function computeLinearRegression(
+  xValues: number[],
+  yValues: number[],
+  xLabel = 'X',
+  yLabel = 'Y'
+): LinearRegressionResult {
+  const { xs, ys } = pairValues(xValues, yValues, xLabel, yLabel);
+  const { n, meanX, meanY, sxy, sxx, syy } = pairedSums(xs, ys);
+  if (sxx === 0) {
+    throw new FriendlyFileError(
+      `${xLabel} never changes (every value is the same), so a regression line cannot be fitted. Pick an X column whose values vary.`
+    );
+  }
+  if (syy === 0) {
+    throw new FriendlyFileError(
+      `${yLabel} never changes (every value is the same), so there is nothing to predict. Pick a Y column whose values vary.`
+    );
+  }
+  const slope = sxy / sxx;
+  const intercept = meanY - slope * meanX;
+  const r = sxy / Math.sqrt(sxx * syy);
+  const sign = intercept < 0 ? '−' : '+';
+  const equation = `ŷ = ${formatStatNumber(slope, { maxDecimals: 4 })}x ${sign} ${formatStatNumber(Math.abs(intercept), { maxDecimals: 4 })}`;
+  const pct = formatStatNumber(r * r * 100, { maxDecimals: 1 });
+  const verdict = `For every 1-unit increase in ${xLabel}, ${yLabel} changes by about ${formatStatNumber(slope, { maxDecimals: 4 })} on average. The line explains ${pct}% of the variation in ${yLabel} (R² = ${formatStatNumber(r * r, { maxDecimals: 3 })}), so predictions from it are ${r * r >= 0.7 ? 'fairly reliable inside the range of your data' : r * r >= 0.4 ? 'rough guides, not exact answers' : 'weak — treat them with caution'}.`;
+  return {
+    pairs: n,
+    slope,
+    intercept,
+    r,
+    rSquared: r * r,
+    meanX,
+    meanY,
+    equation,
+    verdict,
+  };
+}
+
+/**
+ * Scatter ChartSpec for two paired columns, compatible with InteractiveChartCard.
+ * Points are capped for rendering; statistics always use every pair.
+ */
+export function buildPairedScatterChart(
+  xCol: MiniToolNumericColumn,
+  yCol: MiniToolNumericColumn,
+  options: { id: string; title: string; subtitle: string; trendSlope: number; basis: string }
+): ChartSpec {
+  const n = Math.min(xCol.values.length, yCol.values.length);
+  const MAX_POINTS = 600;
+  const stride = n > MAX_POINTS ? Math.ceil(n / MAX_POINTS) : 1;
+  const data: ChartDataPoint[] = [];
+  for (let i = 0; i < n; i += stride) {
+    const vx = xCol.values[i];
+    const vy = yCol.values[i];
+    if (!Number.isFinite(vx) || !Number.isFinite(vy)) continue;
+    data.push({
+      label: `${xCol.label}: ${formatMeasure(vx, { isCurrency: xCol.isCurrency, isPercentage: xCol.isPercentage })}`,
+      value: vy,
+      x: vx,
+      y: vy,
+      meta: `${yCol.label}: ${formatMeasure(vy, { isCurrency: yCol.isCurrency, isPercentage: yCol.isPercentage })}`,
+    });
+  }
+  return {
+    id: options.id,
+    kind: 'scatter',
+    title: options.title,
+    subtitle: options.subtitle,
+    xLabel: xCol.label,
+    yLabel: yCol.label,
+    isCurrencyX: xCol.isCurrency,
+    isCurrencyY: yCol.isCurrency,
+    data,
+    trendSlope: options.trendSlope,
+    basis: options.basis,
+    entityNoun: 'pairs',
+  };
+}
+
+export function formatCorrelationAsText(
+  xLabel: string,
+  yLabel: string,
+  result: CorrelationResult
+): string {
+  const lines = [
+    `Correlation — ${xLabel} vs ${yLabel}`,
+    '----------------------------------------',
+    `Paired values (n):          ${formatIndianNumber(result.pairs)}`,
+    `Correlation (r):            ${formatStatNumber(result.r, { maxDecimals: 4 })}`,
+    `R²:                         ${formatStatNumber(result.rSquared, { maxDecimals: 4 })}`,
+    `Strength:                   ${result.strength} ${result.direction}`,
+    `Covariance (sample):        ${formatStatNumber(result.covariance, { maxDecimals: 4 })}`,
+    `Mean of ${xLabel}: ${formatStatNumber(result.meanX, { maxDecimals: 4 })}`,
+    `Mean of ${yLabel}: ${formatStatNumber(result.meanY, { maxDecimals: 4 })}`,
+    '----------------------------------------',
+    result.verdict,
+    'Computed locally with AutoAnalyst (autooanalyst.vercel.app)',
+  ];
+  return lines.join('\n');
+}
+
+export function formatRegressionAsText(
+  xLabel: string,
+  yLabel: string,
+  result: LinearRegressionResult
+): string {
+  const lines = [
+    `Linear Regression — ${yLabel} from ${xLabel}`,
+    '----------------------------------------',
+    `Paired values (n):          ${formatIndianNumber(result.pairs)}`,
+    `Equation:                   ${result.equation}`,
+    `Slope:                      ${formatStatNumber(result.slope, { maxDecimals: 4 })}`,
+    `Intercept:                  ${formatStatNumber(result.intercept, { maxDecimals: 4 })}`,
+    `Correlation (r):            ${formatStatNumber(result.r, { maxDecimals: 4 })}`,
+    `R²:                         ${formatStatNumber(result.rSquared, { maxDecimals: 4 })}`,
+    '----------------------------------------',
+    result.verdict,
+    'Computed locally with AutoAnalyst (autooanalyst.vercel.app)',
+  ];
+  return lines.join('\n');
+}
+
+/* ------------------------------------------------------------------ */
+/* Mean / median / mode + standard deviation steps (single column)     */
+/* ------------------------------------------------------------------ */
+
+export interface MeanMedianModeResult {
+  count: number;
+  sum: number;
+  mean: number;
+  median: number;
+  mode: number[];
+  modeFrequency: number;
+  min: number;
+  max: number;
+  range: number;
+  sorted: number[];
+  frequencies: { value: number; count: number }[];
+}
+
+export function computeMeanMedianMode(values: number[]): MeanMedianModeResult {
+  const stats = computeDescriptiveStatistics(values);
+  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  const freq = new Map<number, number>();
+  for (const v of sorted) {
+    const key = Number(v.toFixed(10));
+    freq.set(key, (freq.get(key) ?? 0) + 1);
+  }
+  const frequencies = [...freq.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || a.value - b.value);
+  return {
+    count: stats.count,
+    sum: stats.sum,
+    mean: stats.mean,
+    median: stats.median,
+    mode: stats.mode,
+    modeFrequency: stats.modeFrequency,
+    min: stats.min,
+    max: stats.max,
+    range: stats.range,
+    sorted,
+    frequencies,
+  };
+}
+
+export function formatMeanMedianModeAsText(
+  colLabel: string,
+  result: MeanMedianModeResult,
+  options?: { isCurrency?: boolean; isPercentage?: boolean }
+): string {
+  const fmt = (v: number) => formatStatNumber(v, options);
+  const modeText =
+    result.mode.length === 0
+      ? 'No repeated values'
+      : `${result.mode.map(fmt).join(', ')} (${result.modeFrequency}× each)`;
+  const lines = [
+    `Mean, Median & Mode — ${colLabel}`,
+    '----------------------------------------',
+    `Count (n):                  ${formatIndianNumber(result.count)}`,
+    `Sum:                        ${fmt(result.sum)}`,
+    `Mean (average):             ${fmt(result.mean)}`,
+    `Median (middle value):      ${fmt(result.median)}`,
+    `Mode (most frequent):       ${modeText}`,
+    `Minimum:                    ${fmt(result.min)}`,
+    `Maximum:                    ${fmt(result.max)}`,
+    `Range:                      ${fmt(result.range)}`,
+    '----------------------------------------',
+    'Computed locally with AutoAnalyst (autooanalyst.vercel.app)',
+  ];
+  return lines.join('\n');
+}
+
+export interface StdDevStepRow {
+  value: number;
+  deviation: number;
+  squared: number;
+}
+
+export interface StdDevStepsResult {
+  count: number;
+  mean: number;
+  rows: StdDevStepRow[];
+  sumSqDiff: number;
+  sampleVariance: number;
+  sampleStdDev: number;
+  populationVariance: number;
+  populationStdDev: number;
+}
+
+/**
+ * Step-by-step standard deviation working: each value, its distance from
+ * the mean, and that distance squared. Rows are capped for display;
+ * totals always use every value.
+ */
+export function buildStdDevSteps(values: number[], maxRows = 50): StdDevStepsResult {
+  const stats = computeDescriptiveStatistics(values);
+  const finite = values.filter((v) => Number.isFinite(v));
+  const rows = finite.slice(0, maxRows).map((value) => {
+    const deviation = value - stats.mean;
+    return { value, deviation, squared: deviation * deviation };
+  });
+  const sumSqDiff = finite.reduce((acc, v) => acc + (v - stats.mean) ** 2, 0);
+  return {
+    count: stats.count,
+    mean: stats.mean,
+    rows,
+    sumSqDiff,
+    sampleVariance: stats.variance,
+    sampleStdDev: stats.stdDev,
+    populationVariance: stats.populationVariance,
+    populationStdDev: stats.populationStdDev,
+  };
+}
+
+export function formatStdDevAsText(
+  colLabel: string,
+  result: StdDevStepsResult,
+  mode: 'sample' | 'population',
+  options?: { isCurrency?: boolean; isPercentage?: boolean }
+): string {
+  const fmt = (v: number) => formatStatNumber(v, options);
+  const fmtPlain = (v: number) => formatStatNumber(v, { maxDecimals: 4 });
+  const variance = mode === 'sample' ? result.sampleVariance : result.populationVariance;
+  const stdDev = mode === 'sample' ? result.sampleStdDev : result.populationStdDev;
+  const lines = [
+    `Standard Deviation — ${colLabel} (${mode})`,
+    '----------------------------------------',
+    `Count (n):                  ${formatIndianNumber(result.count)}`,
+    `Mean:                       ${fmt(result.mean)}`,
+    `Sum of squared differences: ${fmtPlain(result.sumSqDiff)}`,
+    `Variance (${mode}): ${fmtPlain(variance)}`,
+    `Standard Deviation (${mode}): ${fmtPlain(stdDev)}`,
+    '----------------------------------------',
+    'Computed locally with AutoAnalyst (autooanalyst.vercel.app)',
+  ];
+  return lines.join('\n');
+}

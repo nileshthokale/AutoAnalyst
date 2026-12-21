@@ -38,6 +38,30 @@ const FREE_TOOLS_LIST = [
     summary:
       'Run one-sample, Welch two-sample, and paired t-tests, Chi-square, and Pearson correlation with plain-English verdicts.',
   },
+  {
+    path: '/tools/correlation-coefficient-calculator',
+    kicker: 'Tool 05',
+    title: 'Correlation Coefficient Calculator',
+    summary: 'Paste two columns to get Pearson r, R², a strength verdict, and a scatter plot.',
+  },
+  {
+    path: '/tools/linear-regression-calculator',
+    kicker: 'Tool 06',
+    title: 'Linear Regression Calculator',
+    summary: 'Fit ŷ = a + bx with slope, intercept, R², scatter plot, and a prediction box.',
+  },
+  {
+    path: '/tools/mean-median-mode-calculator',
+    kicker: 'Tool 07',
+    title: 'Mean Median Mode Calculator',
+    summary: 'Average, middle value, and most frequent value with sorted-list working shown.',
+  },
+  {
+    path: '/tools/standard-deviation-calculator',
+    kicker: 'Tool 08',
+    title: 'Standard Deviation Calculator',
+    summary: 'Sample and population SD and variance with full step-by-step working table.',
+  },
 ];
 
 export function GuidesPage({
