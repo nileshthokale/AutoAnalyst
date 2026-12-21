@@ -1331,7 +1331,7 @@ export function MiniToolsPage({
                               className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5"
                             >
                               <div className="meta-key text-[10px]">{stat.label}</div>
-                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums truncate">
+                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums break-words">
                                 {stat.value}
                               </div>
                             </div>
@@ -1408,7 +1408,7 @@ export function MiniToolsPage({
                               className="rounded-[14px] bg-[var(--band-bg)] border border-[var(--line-hairline)] p-3.5"
                             >
                               <div className="meta-key text-[10px]">{stat.label}</div>
-                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums truncate">
+                              <div className="mt-1 text-base font-medium text-[var(--band-display)] tabular-nums break-words">
                                 {stat.value}
                               </div>
                             </div>
@@ -1660,7 +1660,7 @@ export function MiniToolsPage({
                     Sum of squared differences ={' '}
                     {formatStatNumber(stdDevSteps.sumSqDiff, { maxDecimals: 4 })} · Variance ={' '}
                     {formatStatNumber(stdDevSteps.sumSqDiff, { maxDecimals: 4 })} ÷{' '}
-                    {sdMode === 'sample' ? `${stdDevSteps.count} − 1` : stdDevSteps.count} ={' '}
+                    {sdMode === 'sample' ? `(${stdDevSteps.count} − 1)` : stdDevSteps.count} ={' '}
                     {formatStatNumber(
                       sdMode === 'sample' ? stdDevSteps.sampleVariance : stdDevSteps.populationVariance,
                       { maxDecimals: 4 }
