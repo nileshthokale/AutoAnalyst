@@ -19,6 +19,8 @@ export type PublicPageRoute =
   | { kind: 'share' }
   | { kind: 'tool'; toolId: MiniToolId }
   | { kind: 'guides-index' }
+  | { kind: 'tools-index' }
+  | { kind: 'privacy' }
   | { kind: 'guide'; slug: GuideSlug }
   | { kind: 'not-found'; pathname: string };
 
@@ -56,6 +58,22 @@ export const LOGIN_SEO_META: PageSeoMeta = {
   canonicalPath: '/login',
   ogType: 'website',
   robots: 'noindex, nofollow',
+};
+
+export const PRIVACY_SEO_META: PageSeoMeta = {
+  title: 'Privacy — AutoAnalyst',
+  description:
+    'How AutoAnalyst handles your data: files are analysed in your browser, history stays on your device, and only login records are stored.',
+  canonicalPath: '/privacy',
+  ogType: 'website',
+};
+
+export const TOOLS_INDEX_SEO_META: PageSeoMeta = {
+  title: 'Free Online Data Tools — Histogram, Box Plot & Statistics Calculators',
+  description:
+    'Free browser data tools: histogram maker, box plot maker, descriptive statistics, statistical tests, correlation, linear regression, mean median mode and standard deviation calculators. No sign-up.',
+  canonicalPath: '/tools',
+  ogType: 'website',
 };
 
 export const SHARE_SEO_META: PageSeoMeta = {
@@ -199,6 +217,12 @@ export function parsePublicRoute(pathname: string): PublicPageRoute {
   if (norm === '/tools/standard-deviation-calculator') {
     return { kind: 'tool', toolId: 'standard-deviation-calculator' };
   }
+  if (norm === '/privacy') {
+    return { kind: 'privacy' };
+  }
+  if (norm === '/tools') {
+    return { kind: 'tools-index' };
+  }
   if (norm === '/guides') {
     return { kind: 'guides-index' };
   }
@@ -219,6 +243,8 @@ export function getSeoMetaForRoute(route: PublicPageRoute): PageSeoMeta {
   if (route.kind === 'share') return SHARE_SEO_META;
   if (route.kind === 'tool') return MINI_TOOL_META[route.toolId];
   if (route.kind === 'guides-index') return GUIDES_INDEX_META;
+  if (route.kind === 'tools-index') return TOOLS_INDEX_SEO_META;
+  if (route.kind === 'privacy') return PRIVACY_SEO_META;
   if (route.kind === 'guide') return GUIDE_PAGE_META[route.slug];
   if (route.kind === 'not-found') return NOT_FOUND_SEO_META;
   return HOME_SEO_META;

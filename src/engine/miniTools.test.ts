@@ -386,6 +386,9 @@ test('Correlation coefficient calculator matches Python reference math', () => {
     basis: 'test',
   });
   assert.equal(chart.kind, 'scatter');
+  // "Hours" contains "rs" but is not rupees — axis must not be currency
+  assert.equal(dataset.numericColumns[0].isCurrency, false);
+  assert.equal(chart.isCurrencyX, false);
   assert.equal(chart.data.length, 4);
   assert.equal(chart.data[0].x, 2);
   assert.equal(chart.data[0].y, 55);

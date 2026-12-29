@@ -85,7 +85,7 @@ export function extractNumericColumnsFromDataset(dataset: ParsedDataset): MiniTo
     if (values.length >= 2) {
       const isCurrency =
         currencyHits >= Math.max(1, values.length * 0.2) ||
-        /(?:price|amount|revenue|sales|salary|balance|cost|inr|rs|rupee|fee|profit|spend|budget)/i.test(
+        /(?:price|amount|revenue|sales|salary|balance|cost|\binr\b|\brs\b|rupee|fee|profit|spend|budget)/i.test(
           colName
         );
       const isPercentage =
@@ -215,7 +215,7 @@ export function parseMiniToolInput(rawText: string): MiniToolDataset {
 
   const isCurrency =
     currencyHits >= Math.max(1, values.length * 0.2) ||
-    /(?:price|amount|revenue|sales|salary|balance|cost|inr|rs|rupee)/i.test(columnName);
+    /(?:price|amount|revenue|sales|salary|balance|cost|\binr\b|\brs\b|rupee)/i.test(columnName);
   const isPercentage =
     !isCurrency &&
     (percentHits >= Math.max(1, values.length * 0.2) || /(?:pct|percent|rate|margin)/i.test(columnName));

@@ -50,6 +50,14 @@
     {
       "source": "/guides/(.*)",
       "destination": "/index.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tools",
+      "destination": "/index.html"
     }
   ]
 }

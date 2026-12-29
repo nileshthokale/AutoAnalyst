@@ -1275,6 +1275,10 @@ export default function App() {
             ? `tool-${publicRoute.toolId}`
             : publicRoute.kind === 'guides-index'
               ? 'guides-index'
+              : publicRoute.kind === 'tools-index'
+                ? 'tools-index'
+                : publicRoute.kind === 'privacy'
+                  ? 'privacy'
               : publicRoute.kind === 'guide'
                 ? `guide-${publicRoute.slug}`
                 : effectiveStep === 'dashboard'
@@ -1411,6 +1415,23 @@ export default function App() {
                 <Suspense fallback={<LazyRouteFallback />}>
                   <MiniToolsPage
                     toolId={publicRoute.toolId}
+                    onNavigatePath={navigateToPath}
+                    onAnalyzeFullFile={() => handleNavigate('analyse', 'Upload file')}
+                    onExploreSamples={() => handleNavigate('samples', 'Sample Data')}
+                  />
+                </Suspense>
+              )}
+
+              {publicRoute.kind === 'privacy' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <PrivacyPage />
+                </Suspense>
+              )}
+
+              {publicRoute.kind === 'tools-index' && (
+                <Suspense fallback={<LazyRouteFallback />}>
+                  <MiniToolsPage
+                    toolId="histogram-maker"
                     onNavigatePath={navigateToPath}
                     onAnalyzeFullFile={() => handleNavigate('analyse', 'Upload file')}
                     onExploreSamples={() => handleNavigate('samples', 'Sample Data')}
