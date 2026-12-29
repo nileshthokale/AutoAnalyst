@@ -89,7 +89,7 @@ export const InteractiveChartCard = memo(function InteractiveChartCard({
       as="article"
       delay={(index % 2) * 0.08}
       data-chart-kind={chart.kind}
-      className={`${large ? 'p-6 md:p-9 xl:p-12' : 'p-5 md:p-7 xl:p-10'} rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] flex flex-col justify-between print-break-inside-avoid min-w-0`}
+      className={`${large ? 'p-6 md:p-9 xl:p-12' : 'p-5 md:p-7 xl:p-10'} rounded-[20px] bg-[var(--band-alt)] border border-[var(--line-hairline)] flex flex-col justify-between print-break-inside-avoid min-w-0 h-full`}
     >
       <div className="min-w-0">
         <div className="flex items-start justify-between gap-3">

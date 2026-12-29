@@ -55,13 +55,37 @@ export const VisualDashboardView = memo(function VisualDashboardView({
     }
   };
 
-  const renderVisualChartTile = (chart: ChartSpec, idx: number) => {
-    const isWide =
-      chart.kind === 'line_trend' ||
-      idx === 0 ||
-      (chart.kind === 'correlation_heatmap' && (chart.heatmap?.labels.length ?? 0) >= 5);
+  // Wide tiles span both columns. A half tile left alone in its row (next
+  // tile is wide, or it is last) also goes wide so no row has an empty half.
+  const computeWideFlags = (charts: ChartSpec[], offset: number): boolean[] => {
+    const wide = charts.map(
+      (chart, i) =>
+        chart.kind === 'line_trend' ||
+        i + offset === 0 ||
+        (chart.kind === 'correlation_heatmap' && (chart.heatmap?.labels.length ?? 0) >= 5)
+    );
+    let col = 0;
+    for (let i = 0; i < charts.length; i++) {
+      if (wide[i]) {
+        col = 0;
+        continue;
+      }
+      if (col === 1) {
+        col = 0;
+        continue;
+      }
+      if (i + 1 >= charts.length || wide[i + 1]) {
+        wide[i] = true;
+      } else {
+        col = 1;
+      }
+    }
+    return wide;
+  };
+
+  const renderVisualChartTile = (chart: ChartSpec, idx: number, isWide: boolean) => {
     return (
-      <div key={chart.id} className={isWide ? 'lg:col-span-2' : ''}>
+      <div key={chart.id} className={`h-full ${isWide ? 'lg:col-span-2' : ''}`}>
         <InteractiveChartCard
           chart={chart}
           index={idx}
@@ -143,7 +167,9 @@ export const VisualDashboardView = memo(function VisualDashboardView({
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
-                {freeVisualCharts.map((chart, idx) => renderVisualChartTile(chart, idx))}
+                {freeVisualCharts.map((chart, idx) =>
+                  renderVisualChartTile(chart, idx, computeWideFlags(freeVisualCharts, 0)[idx])
+                )}
               </div>
             )}
           </div>
@@ -163,7 +189,9 @@ export const VisualDashboardView = memo(function VisualDashboardView({
         <section className="band-contrast py-14 md:py-20 xl:py-24">
           <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
-              {gatedVisualCharts.map((chart, idx) => renderVisualChartTile(chart, idx + 2))}
+              {gatedVisualCharts.map((chart, idx) =>
+                renderVisualChartTile(chart, idx + 2, computeWideFlags(gatedVisualCharts, 2)[idx])
+              )}
             </div>
           </div>
         </section>
@@ -384,7 +412,7 @@ export const CompactDashboardView = memo(function CompactDashboardView({
                   <div
                     key={chart.id}
                     data-chart-kind={chart.kind}
-                    className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden flex flex-col justify-between"
+                    className="rounded-[12px] bg-[var(--band-alt)] border border-[var(--line-hairline)] overflow-hidden flex flex-col justify-between h-full"
                   >
                     <div>
                       <div className="px-3.5 py-2.5 bg-[var(--band-bg)] border-b border-[var(--line-hairline)] flex items-start justify-between gap-2">
