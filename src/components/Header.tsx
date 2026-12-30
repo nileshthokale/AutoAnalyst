@@ -28,17 +28,15 @@ interface HeaderProps {
   hasActiveReport?: boolean;
 }
 
-const NAV_ITEMS: { id: NavTarget; label: string; desktopOnlyWide?: boolean }[] = [
+const NAV_ITEMS: { id: NavTarget; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'analyse', label: 'Analyse' },
   { id: 'samples', label: 'Sample Data' },
   { id: 'history', label: 'History' },
   { id: 'how-it-works', label: 'How It Works' },
-  // Guides + Free tools join the desktop pill at lg+, where it has room;
-  // below lg they stay in the mobile menu only.
-  { id: 'guides', label: 'Guides', desktopOnlyWide: true },
-  { id: 'tools', label: 'Free tools', desktopOnlyWide: true },
+  { id: 'guides', label: 'Guides' },
+  { id: 'tools', label: 'Free tools' },
 ];
 
 /** Mobile menu shows every item. Stagger animation is index-based,
@@ -167,7 +165,7 @@ export const Header = memo(function Header({
         {/* Centre floating translucent links pill (Tablet & Desktop >=md) */}
         <nav
           aria-label="Primary navigation"
-          className="pointer-events-auto hidden md:flex items-center gap-0.5 xl:gap-1 nav-pill-glass rounded-full h-12 p-0.5 xl:h-11 xl:px-2 xl:py-0 text-xs tracking-[0.02em]"
+          className="pointer-events-auto hidden md:flex items-center gap-0 lg:gap-0.5 xl:gap-1 nav-pill-glass rounded-full h-12 p-0.5 xl:h-11 xl:px-2 xl:py-0 text-[11px] lg:text-xs tracking-[0.02em]"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeNav === item.id;
@@ -180,7 +178,7 @@ export const Header = memo(function Header({
                 onTouchStart={() => onPrefetchTarget?.(item.id)}
                 onFocus={() => onPrefetchTarget?.(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`${item.desktopOnlyWide ? 'hidden lg:block' : ''} h-11 xl:h-8 px-2.5 lg:px-3 xl:px-3.5 rounded-full whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
+                className={`h-11 xl:h-8 px-2 lg:px-3 xl:px-3.5 rounded-full whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
                   isActive
                     ? 'bg-[var(--pill-active-bg)] text-[var(--pill-fg)] font-medium'
                     : 'text-[var(--pill-muted)] hover:text-[var(--pill-fg)]'
