@@ -3,6 +3,7 @@ import type { HistoryEntrySummary } from '../engine/historyStore';
 import { SAMPLE_CATALOG } from '../engine/sampleCatalog';
 import type { SampleDatasetMeta } from '../engine/sampleCatalog';
 import { AuroraHero } from './AuroraHero';
+import { FreeToolsSection } from './FreeToolsSection';
 import { HomeHistorySection } from './HomeHistorySection';
 import { MarqueeStrip } from './MarqueeStrip';
 import { ScrollReveal } from './MotionPrimitives';
@@ -259,7 +260,10 @@ export const SignInScreen = memo(function SignInScreen({
         </div>
       </section>
 
-      {/* 5. SEO Product Guide, Use Cases, Honest Comparison & FAQ (lazy below-the-fold) */}
+      {/* 5. Free tools — all 8 mini-tools, no sign-in */}
+      <FreeToolsSection />
+
+      {/* 6. SEO Product Guide, Use Cases, Honest Comparison & FAQ (lazy below-the-fold) */}
       <Suspense fallback={null}>
         <SeoLandingContent />
       </Suspense>

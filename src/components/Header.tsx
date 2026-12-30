@@ -28,23 +28,22 @@ interface HeaderProps {
   hasActiveReport?: boolean;
 }
 
-const NAV_ITEMS: { id: NavTarget; label: string }[] = [
+const NAV_ITEMS: { id: NavTarget; label: string; desktopOnlyWide?: boolean }[] = [
   { id: 'home', label: 'Home' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'analyse', label: 'Analyse' },
   { id: 'samples', label: 'Sample Data' },
   { id: 'history', label: 'History' },
   { id: 'how-it-works', label: 'How It Works' },
+  // Guides + Free tools join the desktop pill at lg+, where it has room;
+  // below lg they stay in the mobile menu only.
+  { id: 'guides', label: 'Guides', desktopOnlyWide: true },
+  { id: 'tools', label: 'Free tools', desktopOnlyWide: true },
 ];
 
-/** Mobile menu shows the same items plus Guides and Free tools, which the
- *  desktop centre pill has no room for. Stagger animation is index-based,
+/** Mobile menu shows every item. Stagger animation is index-based,
  *  so adding items here keeps the 65ms/item stagger working. */
-const MOBILE_NAV_ITEMS: { id: NavTarget; label: string }[] = [
-  ...NAV_ITEMS,
-  { id: 'guides', label: 'Guides' },
-  { id: 'tools', label: 'Free tools' },
-];
+const MOBILE_NAV_ITEMS: { id: NavTarget; label: string }[] = [...NAV_ITEMS];
 
 /**
  * Floating translucent pill navigation modelled on matteosrr.webflow.io:
@@ -181,7 +180,7 @@ export const Header = memo(function Header({
                 onTouchStart={() => onPrefetchTarget?.(item.id)}
                 onFocus={() => onPrefetchTarget?.(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`h-11 xl:h-8 px-2.5 lg:px-3 xl:px-3.5 rounded-full whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
+                className={`${item.desktopOnlyWide ? 'hidden lg:block' : ''} h-11 xl:h-8 px-2.5 lg:px-3 xl:px-3.5 rounded-full whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
                   isActive
                     ? 'bg-[var(--pill-active-bg)] text-[var(--pill-fg)] font-medium'
                     : 'text-[var(--pill-muted)] hover:text-[var(--pill-fg)]'
